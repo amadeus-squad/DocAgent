@@ -1,0 +1,67 @@
+{
+  "date": "2026-12-03T19:41:26.316Z",
+  "model": "openai/gpt-oss-120b",
+  "checks": [
+    {
+      "action": "summarize",
+      "language": "fr",
+      "status": "passed",
+      "result": {
+        "summary": "Synthèse du rapport d'atelier numérique.",
+        "issues": [],
+        "synthesis": {
+          "overview": "L'atelier numérique est prévu, mais la date exacte reste incertaine (12 décembre 2026 ou 14 décembre 2026). Il y a 24 inscrits pour 18 places. Les participants doivent apporter leur ordinateur. Le budget n’est pas encore défini. Un bilan sera envoyé aux partenaires après l’atelier.",
+          "keyPoints": [
+            "Date prévue : 12 décembre 2026 (contradiction avec date confirmée)",
+            "Date confirmée : 14 décembre 2026 (contradiction avec date prévue)",
+            "24 inscrits pour 18 places disponibles",
+            "Les participants doivent apporter leur ordinateur",
+            "Budget non renseigné",
+            "Un bilan sera envoyé aux partenaires après l’atelier"
+          ],
+          "decisions": [],
+          "nextSteps": [
+            "Après l'atelier, un bilan sera envoyé aux partenaires."
+          ],
+          "uncertainties": [
+            "Conflit entre la date prévue (12 décembre 2026) et la date confirmée (14 décembre 2026).",
+            "Le budget est indiqué comme « à compléter », aucune valeur fournie."
+          ]
+        },
+        "suggestions": []
+      }
+    },
+    {
+      "action": "analyze",
+      "language": "ar",
+      "status": "passed",
+      "result": {
+        "summary": "هذا التقرير التجريبي يعلن عن تنظيم المكتبة لورشة قراءة تُعقد في 10 يناير 2027، يوضح عدد المشاركين المتوقع وهو 24 شخصًا، ويشير إلى أن الميزانية غير محددة.",
+        "issues": [],
+        "analysis": {
+          "topic": "تنظيم ورشة قراءة في المكتبة",
+          "purpose": "إبلاغ القارئ عن تفاصيل ورشة القراءة المخطط لها، بما في ذلك التاريخ وعدد المشاركين وحالة الميزانية",
+          "documentLanguage": "Arabic",
+          "sections": [
+            "لا توجد أقسام صريحة"
+          ],
+          "keyFacts": [
+            {
+              "fact": "ستُنظم المكتبة ورشة قراءة يوم 10 يناير 2027",
+              "evidence": "ستنظم المكتبة ورشة قراءة يوم 10 يناير 2027."
+            },
+            {
+              "fact": "عدد المشاركين المتوقع هو 24 مشاركًا",
+              "evidence": "عدد المشاركين 24 مشاركًا."
+            },
+            {
+              "fact": "الميزانية غير محددة",
+              "evidence": "الميزانية غير محددة."
+            }
+          ]
+        },
+        "suggestions": []
+      }
+    }
+  ]
+}
