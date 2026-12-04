@@ -1,5 +1,12 @@
 # Logs
 data/
+# Local databases, including SQLite journal and WAL files outside data/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
 playwright-report/
 test-results/
 logs
