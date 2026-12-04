@@ -238,4 +238,3 @@ Ces variables sont définies dans `backend/.env`. Ne jamais préfixer la clé av
 - Avant exposition publique : audit de sécurité, stratégie de sauvegarde/rétention, récupération de mot de passe et validation d'e-mail. L'extraction de fichiers est déjà isolée dans un sous-processus borné, mais le prototype n'inclut pas les deux dernières fonctionnalités.
 - Les polices Inter et IBM Plex Sans Arabic sont empaquetées localement dans le frontend : aucun chargement depuis Google Fonts n'est nécessaire.
 
-Voir [`PLAN.md`](PLAN.md) pour le plan et [`defi.md`](defi.md) pour l'énoncé.
