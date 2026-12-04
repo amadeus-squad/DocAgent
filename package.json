@@ -9,9 +9,10 @@
     "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "npm run dev --workspace backend",
     "dev:client": "npm run dev --workspace frontend",
-    "build": "npm run build --workspace backend && npm run build --workspace frontend",
+    "build": "npm run check:shared && npm run build --workspace backend && npm run build --workspace frontend",
     "start": "npm run start --workspace backend",
-    "test": "npm run test --workspace backend && npm run test --workspace frontend",
+    "test": "npm run check:shared && npm run test --workspace backend && npm run test --workspace frontend",
+    "check:shared": "node --test scripts/shared.test.mjs",
     "test:groq": "npm run test:groq --workspace backend",
     "test:e2e": "playwright test"
   },

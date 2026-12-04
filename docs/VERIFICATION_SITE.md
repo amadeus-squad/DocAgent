@@ -28,6 +28,7 @@ La situation exacte rencontrée précédemment dans le navigateur de l'utilisate
 | `npm run test:e2e` | 10 scénarios Chrome réussis | Interface réelle, titres automatiques, navigation mobile, conversation retrouvée après rechargement, absence de débordement de 320 à 1440 px, design fixe, frontend et backend réels, base temporaire, IA simulée |
 | `npm run build` | Réussi | Vérification TypeScript et compilation de production |
 | `npm audit --omit=dev` | 0 vulnérabilité signalée | Vérification des dépendances de production ; ne remplace pas un audit de sécurité |
+| Installations isolées `frontend/` et `backend/` | Réussies | `npm ci` et build du frontend sans racine ; `npm ci --omit=dev`, santé HTTP et import TXT avec sous-processus du backend sans frontend ni racine |
 | `npm run test:groq` | 11 scénarios réussis lors de la suite complète | Configuration réelle, contrats JSON et critères automatiques ; voir `GROQ_TESTS.md` |
 | Relecture et retests Groq ciblés | 2 retests réussis | Synthèse conservant les deux dates incertaines et titres de sections en arabe ; voir `groq-semantic-review.json` |
 
@@ -48,6 +49,8 @@ La situation exacte rencontrée précédemment dans le navigateur de l'utilisate
 13. Correction sur un passage sélectionné, préservation du reste du texte et annulation.
 14. Navigation repliable au clavier et contrôle des débordements de 320 à 1440 px ; vérification que les polices ne sont pas téléchargées depuis Google Fonts.
 15. Deux questions successives, affichage des échanges et consultation de ce fil après rechargement depuis les résultats récents.
+
+Les applications disposent maintenant chacune d'un `package-lock.json`, de leurs types et de leurs fichiers d'exécution. Le site statique exige toujours un proxy `/api` de même origine vers le service backend ; la présence de deux dossiers indépendants ne configure pas automatiquement l'hébergeur.
 
 Consulter `GROQ_TESTS.md` pour le statut séparé des appels Groq réels, y compris les échecs et blocages. Un parcours testé avec des réponses simulées prouve le fonctionnement de l'intégration, pas la qualité des réponses d'un modèle distant.
 

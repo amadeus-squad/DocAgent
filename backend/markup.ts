@@ -1,7 +1,7 @@
 import { SaxesParser } from 'saxes';
 import { load } from 'cheerio';
 import { ImportError } from './import-errors.js';
-import { MAX_IMPORT_CHARACTERS } from '../shared/formats.js';
+import { MAX_IMPORT_CHARACTERS } from './shared/formats.js';
 
 export interface XmlNode { name: string; attributes: Record<string, string>; children: (XmlNode | string)[]; }
 export const localName = (name: string) => name.split(':').pop()!;

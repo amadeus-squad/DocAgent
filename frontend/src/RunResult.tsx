@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import type { Language, Run } from '../../shared/types';
-import { reportLabels } from '../../shared/reports';
+import type { Language, Run } from './shared/types';
+import { reportLabels } from './shared/reports';
 import { messages } from './i18n';
 
 interface RunResultProps {

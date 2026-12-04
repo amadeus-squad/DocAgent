@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { mainActions, type AgentResult } from '../shared/types.js';
+import { mainActions, type AgentResult } from './shared/types.js';
 import { sample, fixtureResult, pdfFixture, wordFixture } from './fixtures.js';
 
 test('five HTTP actions through Groq SDK with a LOCAL simulated provider; TXT/PDF/DOCX imports', { timeout: 30_000 }, async () => {

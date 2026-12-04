@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
-import type { ImportedDocument } from '../shared/formats.js';
+import type { ImportedDocument } from './shared/formats.js';
 import { ImportError, importErrors, type ImportErrorCode } from './import-errors.js';
 
 let running = 0;

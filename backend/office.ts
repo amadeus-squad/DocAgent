@@ -4,7 +4,7 @@ import iconv from 'iconv-lite';
 import { readArchive } from './archive.js';
 import { parseXml, descendants, nodeText, localName, type XmlNode } from './markup.js';
 import { ImportError } from './import-errors.js';
-import { MAX_IMPORT_CHARACTERS } from '../shared/formats.js';
+import { MAX_IMPORT_CHARACTERS } from './shared/formats.js';
 
 const OLE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
 export function isOle(buffer: Buffer) { return buffer.subarray(0, 8).equals(OLE); }

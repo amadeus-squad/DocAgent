@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { uniqueOccurrence } from '../shared/text.js';
-import type { Action, Language } from '../shared/types.js';
-import { structuredMarkdown } from '../shared/reports.js';
-export { uniqueOccurrence } from '../shared/text.js';
+import { uniqueOccurrence } from './shared/text.js';
+import type { Action, Language } from './shared/types.js';
+import { structuredMarkdown } from './shared/reports.js';
+export { uniqueOccurrence } from './shared/text.js';
 
 export const MAX_TEXT = 40_000;
 export const resultSchema = z.object({

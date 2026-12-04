@@ -1,4 +1,4 @@
-import type { Action, Language } from '../shared/types.js';
+import type { Action, Language } from './shared/types.js';
 
 // Five independent task contracts matching defi.md, lines 22–26.
 export const taskPrompts: Record<Action, string> = {

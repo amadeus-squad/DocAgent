@@ -1,6 +1,6 @@
 import Groq from 'groq-sdk';
 import { ZodError } from 'zod';
-import type { Action, AgentResult, Language } from '../shared/types.js';
+import type { Action, AgentResult, Language } from './shared/types.js';
 import { validateActionResult, providerSchema } from './text.js';
 import { buildSystemPrompt } from './prompts.js';
 

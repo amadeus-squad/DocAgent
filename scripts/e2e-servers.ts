@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
-import { mainActions } from '../shared/types.js';
+import { mainActions } from '../backend/shared/types.js';
 import { fixtureResult } from '../backend/fixtures.js';
 
 // Browser tests use real frontend/backend processes and an explicitly simulated AI.
@@ -35,6 +35,7 @@ const env = {
   ...process.env, NODE_ENV: 'test', PORT: '19319',
   DATABASE_PATH: `${folder}/browser.sqlite`,
   APP_ORIGIN: 'http://127.0.0.1:5175',
+  DOCAGENT_BACKEND_URL: 'http://127.0.0.1:19319',
   GROQ_API_KEY: 'browser-fixture-not-a-real-key',
   GROQ_MODEL: 'browser-fixture',
   GROQ_BASE_URL: `http://127.0.0.1:${providerPort}`,
@@ -43,7 +44,7 @@ const children = [
   spawn(process.execPath, ['--import', 'tsx', 'backend/index.ts'], { env, stdio: 'inherit' }),
   spawn(process.execPath, [resolve('node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', '5175'], { env, cwd: resolve('frontend'), stdio: 'inherit' }),
   // A second frontend deliberately points to a port with no backend.
-  spawn(process.execPath, [resolve('node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', '5176'], { env: { ...env, PORT: '19320' }, cwd: resolve('frontend'), stdio: 'inherit' }),
+  spawn(process.execPath, [resolve('node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', '5176'], { env: { ...env, PORT: '19320', DOCAGENT_BACKEND_URL: 'http://127.0.0.1:19320' }, cwd: resolve('frontend'), stdio: 'inherit' }),
 ];
 let closing = false;
 async function close() {

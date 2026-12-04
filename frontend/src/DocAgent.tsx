@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Action, Document, Language, Run, Version } from '../../shared/types';
-import { mainActions } from '../../shared/types';
-import { importAccept, type ImportedDocument } from '../../shared/formats';
-import { resultMarkdown } from '../../shared/reports';
-import { uniqueOccurrence } from '../../shared/text';
+import type { Action, Document, Language, Run, Version } from './shared/types';
+import { mainActions } from './shared/types';
+import { importAccept, type ImportedDocument } from './shared/formats';
+import { resultMarkdown } from './shared/reports';
+import { uniqueOccurrence } from './shared/text';
 import { messages } from './i18n';
 import { titleFromContent } from './document-title';
 import RunResult from './RunResult';

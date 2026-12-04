@@ -6,16 +6,14 @@ import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import bcrypt from 'bcryptjs';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
-import { resolve } from 'node:path';
-import { existsSync } from 'node:fs';
 import { z, ZodError } from 'zod';
 import { db } from './db.js';
 import { MAX_TEXT } from './text.js';
 import { runAgents } from './agents.js';
-import type { Document } from '../shared/types.js';
+import type { Document } from './shared/types.js';
 import { importDocument } from './imports.js';
 import { ImportError } from './import-errors.js';
-import { importExtensions, MAX_UPLOAD_BYTES } from '../shared/formats.js';
+import { importExtensions, MAX_UPLOAD_BYTES } from './shared/formats.js';
 import { exportDocument, exportExtensions } from './export.js';
 
 const app = express();
@@ -241,11 +239,6 @@ app.post('/api/export', exportLimit, async (req, res) => {
 });
 
 app.use('/api', (_req, res) => { res.status(404).json({ error: 'Route API introuvable / API route not found.' }); });
-const dist = resolve(import.meta.dirname, '../frontend/dist');
-if (existsSync(dist)) {
-  app.use(express.static(dist));
-  app.get('/{*path}', (_req, res) => { res.sendFile(resolve(dist, 'index.html')); });
-}
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (error instanceof ImportError) {
     res.status(error.code === 'IMPORT_BUSY' ? 429 : error.code === 'IMPORT_TIMEOUT' ? 422 : 400).json({ error: error.message, code: error.code });
@@ -278,4 +271,5 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 const port = Number(process.env.PORT || 3001);
-app.listen(port, '127.0.0.1', () => { console.log(`DocAgent backend: http://127.0.0.1:${port}`); });
+const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+app.listen(port, host, () => { console.log(`DocAgent backend: http://${host}:${port}`); });

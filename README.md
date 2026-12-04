@@ -8,18 +8,26 @@ Toute l'interface est rendue par un unique composant React : [`frontend/src/DocA
 
 ```text
 DocAgent/
-├── frontend/          # React, TypeScript, Vite et exemples fictifs
+├── frontend/          # Application autonome : React, Vite, exemples et types
 │   ├── src/
 │   ├── examples/
-│   └── package.json
-├── backend/           # Express, agents Groq, comptes et SQLite
+│   ├── package.json
+│   └── package-lock.json
+├── backend/           # API autonome : Express, agents Groq et SQLite
 │   ├── .env           # Clé Groq : à compléter, ignoré par Git
-│   └── package.json
-├── shared/            # Types et utilitaires partagés
-└── package.json       # Commandes communes et workspaces npm
+│   ├── package.json
+│   └── package-lock.json
+└── package.json       # Commandes communes facultatives pour le développement
 ```
 
-Chaque partie possède ses dépendances, scripts et configuration TypeScript. L'installation depuis la racine utilise les workspaces npm et un fichier de verrouillage commun.
+Chaque partie possède tous ses fichiers et son verrouillage npm : elle peut être installée et déployée **sans copier la racine ni l'autre application**. Les types et utilitaires communs sont présents dans les deux dossiers ; `npm run check:shared` vérifie qu'ils restent identiques. La racine garde les workspaces et les tests navigateur pour le développement commun.
+
+## Déployer séparément
+
+- **Backend** : choisir `backend/` comme répertoire racine du service Node, Node.js ≥ 22.13, `npm ci` (y compris en environnement de production), commande de démarrage `npm start`. Définir `GROQ_API_KEY`, `GROQ_MODEL`, `APP_ORIGIN=https://votre-domaine-frontend` et `NODE_ENV=production` via les secrets de l'hébergeur. Le service écoute sur `PORT` et sur `0.0.0.0` en production ; prévoir un **volume persistant** pour `data/docagent.sqlite` et ses fichiers WAL. Voir [`backend/README.md`](backend/README.md).
+- **Frontend** : choisir `frontend/` comme répertoire racine du site statique, lancer `npm ci && npm run build`, publier **`frontend/dist/`** comme dossier de sortie. Configurer sur l'hébergeur un proxy **`/api/*` vers le backend**, sous le **même domaine public que le site**, ainsi qu'une réécriture des pages vers `index.html`. Voir [`frontend/README.md`](frontend/README.md).
+
+Le proxy Vite ne s'applique qu'au développement. Ne pas exposer l'API sous une autre origine directement dans le navigateur : la session utilise un cookie `SameSite=Strict`, et aucun secret Groq ne doit être embarqué dans le frontend. Configurer `APP_ORIGIN` sur l'origine HTTPS visible dans le navigateur, sans chemin ni slash final. Sans proxy `/api`, le site statique ne pourra pas se connecter.
 
 ## Démarrage
 
@@ -50,7 +58,7 @@ npm run dev
 
 Ouvrir **http://localhost:5173**, puis créer un compte. Le backend écoute sur `127.0.0.1:3001` et Vite lui transmet `/api`.
 
-Le frontend utilise le port fixe **5173**. S'il est occupé, arrêter l'ancienne instance au lieu d'utiliser un autre port. `backend/.env` autorise par défaut `http://localhost:5173` et `http://127.0.0.1:5173`.
+Le frontend utilise le port fixe **5173**. S'il est occupé, arrêter l'ancienne instance au lieu d'utiliser un autre port. `backend/.env` autorise par défaut `http://localhost:5173` et `http://127.0.0.1:5173`. Si le port backend change, régler `DOCAGENT_BACKEND_URL` dans `frontend/.env` : le frontend ne lit plus les fichiers du backend.
 
 En cas d'erreur « Origine non autorisée », vérifier que l'adresse exacte du navigateur (protocole, hôte et port, sans chemin ni slash final) figure dans `APP_ORIGIN`, puis redémarrer le backend. Ne pas utiliser `*` ni désactiver ce contrôle.
 
@@ -122,7 +130,7 @@ export default function PageDocuments() {
 }
 ```
 
-Conserver les fichiers de support `frontend/src/`, `shared/` et `frontend/examples/`. Le composant importe ses styles. L'import de fichiers `?raw` utilise Vite ; adapter ce chargement si l'application principale utilise un autre bundler.
+Conserver les fichiers de support `frontend/src/` (y compris `src/shared/`) et `frontend/examples/`. Le composant importe ses styles. L'import de fichiers `?raw` utilise Vite ; adapter ce chargement si l'application principale utilise un autre bundler.
 
 Le backend reste un service distinct. Configurer un reverse proxy de l'application principale pour transmettre `/api` à Express sur la **même origine**. Changer `apiBase` si le proxy utilise un autre préfixe, puis réécrire ce préfixe vers `/api` côté Express.
 
@@ -169,7 +177,7 @@ Le fichier `backend/.env` et le chemin SQLite sont désormais résolus depuis le
 npm run test:e2e
 ```
 
-Ces sept scénarios Playwright utilisent Chrome installé sur la machine (`channel: "chrome"` dans `playwright.config.ts`). Ils démarrent leurs propres serveurs et une base SQLite temporaire, sans modifier les documents de l'utilisateur.
+Ces dix scénarios Playwright utilisent Chrome installé sur la machine (`channel: "chrome"` dans `playwright.config.ts`). Ils démarrent leurs propres serveurs et une base SQLite temporaire, sans modifier les documents de l'utilisateur.
 
 Ils couvrent l'inscription/reconnexion, saisie, import de tous les formats annoncés, versions/restauration, exports, les cinq actions avec IA simulée, acceptation/refus, correction ciblée et annulation, chat, langues/RTL, mobile et les erreurs réseau/429. Un scénario utilise réellement un frontend dont le port backend est fermé pour contrôler la réponse du proxy.
 
@@ -193,15 +201,15 @@ La suite espace les scénarios de 30 secondes pour limiter les rafales. Une rép
 
 Les modèles GPT-OSS 20B/120B et Qwen 3.8 utilisent un JSON Schema strict propre à chaque fonction. Les autres modèles conservent le mode JSON et la validation applicative. Le schéma contrôle la forme ; les preuves, sélections, chevauchements et propriétés sémantiques restent vérifiés séparément.
 
-Résultats : [`docs/GROQ_TESTS.md`](docs/GROQ_TESTS.md) et `docs/groq-live-results.json`. La commande échoue explicitement si la configuration manque, si le fournisseur échoue ou si une assertion du scénario échoue. Les réponses fictives sont conservées pour une revue humaine. Un test bloqué n'est jamais considéré comme réussi.
+Résultats historiques : [`docs/GROQ_TESTS.md`](docs/GROQ_TESTS.md) et `docs/groq-live-results.json`. Les nouveaux résultats locaux sont enregistrés dans `backend/data/groq-tests/` (ignoré par Git). La commande échoue explicitement si la configuration manque, si le fournisseur échoue ou si une assertion du scénario échoue. Un test bloqué n'est jamais considéré comme réussi.
 
 Voir aussi [`docs/CONFORMITE_DEFI.md`](docs/CONFORMITE_DEFI.md).
 
-La commande de compilation vérifie les deux parties et construit le frontend dans `frontend/dist/`. Express sert également ce dossier en production.
+La commande de compilation racine vérifie les deux parties et construit le frontend dans `frontend/dist/`. En déploiement séparé, Express sert seulement `/api` ; le site statique et son proxy `/api` sont configurés sur l'hébergeur frontend.
 
-Pour cette configuration, définir par exemple `APP_ORIGIN=http://localhost:3001` en local. Plusieurs origines explicites peuvent être séparées par des virgules. Pour un domaine public, utiliser l'origine HTTPS exacte et `NODE_ENV=production` ; les cookies exigeront alors HTTPS.
+En local, `APP_ORIGIN` autorise déjà `http://localhost:5173` et `http://127.0.0.1:5173`. Plusieurs origines explicites peuvent être séparées par des virgules. Pour un domaine public, utiliser l'origine HTTPS exacte du frontend et `NODE_ENV=production` ; les cookies exigeront alors HTTPS.
 
-Le serveur écoute volontairement sur `127.0.0.1`. Pour un conteneur ou une plateforme spécifique, adapter l'adresse d'écoute et le reverse proxy. Aucune plateforme n'a encore été choisie.
+Le serveur écoute sur `127.0.0.1` en développement et `0.0.0.0` en production (variable `HOST` facultative). Aucune plateforme n'a encore été choisie ; sa configuration du proxy et du stockage persistant reste nécessaire.
 
 ## Variables d'environnement
 

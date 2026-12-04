@@ -1,4 +1,4 @@
-import type { AgentResult, MainAction } from '../shared/types.js';
+import type { AgentResult, MainAction } from './shared/types.js';
 
 export const sample = `Rapport fictif : atelier numérique.
 L'atelier est prévu le 12 décembre 2026.

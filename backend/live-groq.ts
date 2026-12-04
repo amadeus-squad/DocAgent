@@ -2,14 +2,14 @@ import './env.js';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { mainActions, type AgentResult, type Action, type Language } from '../shared/types.js';
+import { mainActions, type AgentResult, type Action, type Language } from './shared/types.js';
 import { runAgents } from './agents.js';
 import { sample } from './fixtures.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 type Check = { name: string; status: 'passed' | 'failed' | 'blocked'; detail: string; result?: AgentResult };
 const checks: Check[] = [];
-const directory = resolve(import.meta.dirname, '../docs');
+const directory = resolve(import.meta.dirname, 'data/groq-tests');
 function report() {
   mkdirSync(directory, { recursive: true });
   writeFileSync(resolve(directory, 'groq-live-results.json'), JSON.stringify({

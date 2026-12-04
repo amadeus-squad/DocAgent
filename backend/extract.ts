@@ -1,7 +1,7 @@
 import { extname, basename } from 'node:path';
 import { createRequire } from 'node:module';
 import WordExtractor from 'word-extractor';
-import { importExtensions, MAX_IMPORT_CHARACTERS, MAX_UPLOAD_BYTES, type ImportedDocument } from '../shared/formats.js';
+import { importExtensions, MAX_IMPORT_CHARACTERS, MAX_UPLOAD_BYTES, type ImportedDocument } from './shared/formats.js';
 import { ImportError } from './import-errors.js';
 import { readArchive } from './archive.js';
 import { decodeText, decodeCsv, htmlText, xmlText, parseXml } from './markup.js';

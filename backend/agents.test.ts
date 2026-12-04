@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mainActions, type Language } from '../shared/types.js';
+import { mainActions, type Language } from './shared/types.js';
 import { runAgents } from './agents.js';
 import { taskPrompts, buildSystemPrompt } from './prompts.js';
 import { validateActionResult, providerSchema } from './text.js';
 import { fixtureResult, sample } from './fixtures.js';
-import { resultMarkdown } from '../shared/reports.js';
+import { resultMarkdown } from './shared/reports.js';
 
 for (const action of mainActions) {
   test(`${action}: independent prompt, typed result, unchanged source (simulated provider)`, async () => {
