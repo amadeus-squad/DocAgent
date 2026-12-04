@@ -6,7 +6,7 @@ test('offers ten distinct numbered designs with design 5 selected by default', (
   assert.equal(designs.length, 10);
   assert.deepEqual(designs.map(design => design.id), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
   assert.equal(defaultDesign, '5');
-  assert.equal(designById(defaultDesign)?.name.fr, 'Forêt');
+  assert.equal(designById(defaultDesign)?.name.fr, 'Quicky');
   assert.equal(new Set(designs.map(design => design.swatches[0])).size, 10);
   for (const design of designs) {
     assert.ok(design.name.fr && design.name.en && design.name.ar);
