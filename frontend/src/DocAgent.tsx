@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Action, Document, Language, Run, Version } from '../../shared/types';
 import { mainActions } from '../../shared/types';
 import { importAccept, type ImportedDocument } from '../../shared/formats';
-import { resultMarkdown, reportLabels } from '../../shared/reports';
+import { resultMarkdown } from '../../shared/reports';
 import { uniqueOccurrence } from '../../shared/text';
 import { messages } from './i18n';
-import { defaultDesign, designById, designFromCommand, designs, type DesignId } from './themes';
+import { titleFromContent } from './document-title';
+import RunResult from './RunResult';
 import { ApiError, request, requestFile } from './api';
 import './style.css';
 import french from '../examples/rapport-fr.txt?raw';
@@ -30,11 +31,6 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
     return saved === 'en' || saved === 'ar' ? saved : 'fr';
   });
   const t = messages[language];
-  const [design, setDesign] = useState<DesignId>(() => designById(localStorage.getItem('docagent-design'))?.id ?? defaultDesign);
-  const [designOpen, setDesignOpen] = useState(false);
-  const [designCommand, setDesignCommand] = useState('');
-  const [designError, setDesignError] = useState('');
-  const designInput = useRef<HTMLInputElement>(null);
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
   const [register, setRegister] = useState(false);
@@ -43,6 +39,7 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
   const [documents, setDocuments] = useState<Document[]>([]);
   const [doc, setDoc] = useState<Document | null>(null);
   const [title, setTitle] = useState('');
+  const [autoTitle, setAutoTitle] = useState(false);
   const [content, setContent] = useState('');
   const [draftText, setDraftText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,6 +58,9 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
   const [exportOpen, setExportOpen] = useState(false);
   const [resultsTab, setResultsTab] = useState<'results' | 'recent'>('results');
   const [toast, setToast] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuButton = useRef<HTMLButtonElement>(null);
+  const sidebarPanel = useRef<HTMLDivElement>(null);
   const exportMenu = useRef<HTMLDivElement>(null);
   const [exportView, setExportView] = useState<'main' | 'files'>('main');
   const input = useRef<HTMLInputElement>(null);
@@ -74,19 +74,6 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
     localStorage.setItem('docagent-language', language);
   }, [language]);
-  useEffect(() => {
-    document.documentElement.dataset.theme = design;
-    localStorage.setItem('docagent-design', design);
-  }, [design]);
-  useEffect(() => {
-    if (!designOpen) return;
-    designInput.current?.focus();
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDesignOpen(false);
-    };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [designOpen]);
   useEffect(() => {
     if (!exportOpen) return;
     exportMenu.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
@@ -120,6 +107,30 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty, locked]);
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+        mobileMenuButton.current?.focus();
+      }
+      if (event.key === 'Tab' && window.matchMedia('(max-width:960px)').matches) {
+        const controls = [mobileMenuButton.current, ...(sidebarPanel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),select:not(:disabled)') ?? [])]
+          .filter((node): node is HTMLElement => !!node);
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
+    };
+    const onResize = () => { if (!window.matchMedia('(max-width:960px)').matches) setMobileMenuOpen(false); };
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [mobileMenuOpen]);
 
   async function perform(task: () => Promise<void>) {
     setBusy(true); setError('');
@@ -127,22 +138,12 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
     finally { setBusy(false); }
   }
   function mayLeave() { return !dirty || window.confirm(t.discard); }
-  function chooseDesign(id: DesignId) {
-    setDesign(id);
-    setDesignOpen(false);
-    setDesignCommand('');
-    setDesignError('');
-    setError(current => current === t.designInvalid ? '' : current);
-  }
-  function submitDesignCommand(value: string) {
-    const chosen = designFromCommand(value);
-    if (!chosen) { setDesignError(t.designInvalid); return false; }
-    chooseDesign(chosen.id);
-    return true;
-  }
   function load(item: Document) {
     documentId.current = item.id;
     setDoc(item); setTitle(item.title); setContent(item.content);
+    setMobileMenuOpen(false);
+    setAutoTitle(item.title === titleFromContent(item.content, t.untitled)
+      || Object.values(messages).some(labels => item.title === labels.untitled));
     setDraftText('');
     setRun(null); setRuns([]); setDecisions({}); setManualEdit(false);
     setVersions(null); setUndo([]); setQuestion(''); setSelection(''); setError('');
@@ -154,6 +155,10 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
   function updateList(item: Document) {
     setDocuments(list => [item, ...list.filter(d => d.id !== item.id)]);
   }
+  function updateContent(next: string) {
+    setContent(next);
+    if (autoTitle) setTitle(titleFromContent(next, t.untitled));
+  }
   async function save(): Promise<Document> {
     if (!doc) throw new Error(t.error);
     if (!dirty) return doc;
@@ -163,10 +168,12 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
     setDoc(saved); setTitle(saved.title); updateList(saved);
     return saved;
   }
-  async function create(text = '', name = t.untitled, fromDraft = false) {
+  async function create(text = '', name?: string, fromDraft = false) {
     if (!fromDraft && !mayLeave()) return;
     await perform(async () => {
-      const item = await api<Document>('/documents', { method: 'POST', body: JSON.stringify({ title: name, content: text }) });
+      const item = await api<Document>('/documents', {
+        method: 'POST', body: JSON.stringify({ title: name ?? titleFromContent(text, t.untitled), content: text }),
+      });
       updateList(item); load(item);
     });
   }
@@ -197,7 +204,8 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
     if (!suggestion || stale || manualEdit || locked || decisions[index]) return;
     if (!uniqueOccurrence(content, suggestion.original)) { setError(t.conflict); return; }
     setUndo(list => [...list, content]);
-    setContent(content.replace(suggestion.original, () => suggestion.replacement));
+    updateContent(content.replace(suggestion.original, () => suggestion.replacement));
+    setSelection('');
     setDecisions(list => ({ ...list, [index]: 'accepted' }));
   }
   async function importFile(file?: File) {
@@ -208,7 +216,7 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
       const parsed = await api<ImportedDocument>('/import', { method: 'POST', body: form });
       const item = await api<Document>('/documents', {
         method: 'POST',
-        body: JSON.stringify({ title: parsed.title, content: parsed.content, source_format: parsed.format }),
+        body: JSON.stringify({ title: titleFromContent(parsed.content, parsed.title), content: parsed.content, source_format: parsed.format }),
       });
       updateList(item); load(item);
       setImportWarnings(parsed.warnings);
@@ -276,45 +284,6 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
     <select aria-label="Langue / Language / اللغة" value={language} onChange={e => setLanguage(e.target.value as Language)} disabled={locked}>
       <option value="fr">Français</option><option value="en">English</option><option value="ar">العربية</option>
     </select>
-  );
-  const designTrigger = (
-    <button type="button" className="design-trigger" onClick={() => setDesignOpen(true)} aria-label={t.designs} title={t.designHint}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" /><circle cx="8" cy="9" r="1" /><circle cx="15" cy="8" r="1" /><circle cx="7" cy="15" r="1" /><path d="M15 14a2 2 0 1 0 4 0c0-1.1-.9-2-2-2s-2 .9-2 2Z" />
-      </svg>
-      {t.designs} <span className="design-number" dir="ltr">/{design}</span>
-    </button>
-  );
-  const designGallery = designOpen && (
-    <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setDesignOpen(false); }}>
-      <section className="design-modal" role="dialog" aria-modal="true" aria-labelledby="design-title">
-        <div className="modal-heading">
-          <div><h2 id="design-title">{t.designTitle}</h2><p>{t.designIntro}</p></div>
-          <button type="button" onClick={() => setDesignOpen(false)} aria-label={t.close}>×</button>
-        </div>
-        <div className="design-grid">
-          {designs.map(option => <button type="button" key={option.id} className={`design-card ${design === option.id ? 'selected' : ''}`}
-            aria-pressed={design === option.id} aria-label={`/${option.id} · ${option.name[language]}`}
-            onClick={() => chooseDesign(option.id)}
-            style={{ '--d-bg': option.swatches[0], '--d-accent': option.swatches[1], '--d-hi': option.swatches[2] } as CSSProperties}>
-            <span className="design-preview" aria-hidden="true">
-              <span className="dp-side" /><span className="dp-line" /><span className="dp-line" /><span className="dp-card" /><span className="dp-dot" />
-            </span>
-            <span className="design-card-copy"><strong><kbd dir="ltr">/{option.id}</kbd> {option.name[language]}</strong>
-              <small>{option.tagline[language]}</small></span>
-            {design === option.id && <span className="design-check" title={t.designCurrent} aria-hidden="true">✓</span>}
-          </button>)}
-        </div>
-        <form className="design-command" onSubmit={event => { event.preventDefault(); submitDesignCommand(designCommand); }}>
-          <label htmlFor="docagent-design-command">{t.designCommand}</label>
-          <input ref={designInput} id="docagent-design-command" dir="ltr" value={designCommand} maxLength={3}
-            placeholder="/5" onChange={event => { setDesignCommand(event.target.value); setDesignError(''); }}
-            aria-describedby="design-command-hint" aria-invalid={!!designError} />
-          <button className="primary" type="submit">{t.designApply}</button>
-        </form>
-        <small className="design-hint" id="design-command-hint">{designError || t.designHint}</small>
-      </section>
-    </div>
   );
   const uploadIcon = (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -415,7 +384,7 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
         </div>
       </section>
       <section className="auth-form-section">
-        <div className="auth-language">{designTrigger}{languageSelect}</div>
+        <div className="auth-language">{languageSelect}</div>
         <form className="auth-form" onSubmit={e => {
           e.preventDefault();
           void perform(async () => {
@@ -434,7 +403,6 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
           <p className="privacy-note">{lockIcon}<span>{t.consent}</span></p>
         </form>
       </section>
-      {designGallery}
     </div>
   );
 
@@ -456,6 +424,18 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
   return (
     <div className="app-shell">
       <aside className="sidebar">
+        <div className="mobile-nav-header">
+          {brand}
+          <button ref={mobileMenuButton} type="button" className="mobile-menu-button" aria-controls="docagent-navigation"
+            aria-expanded={mobileMenuOpen} aria-label={mobileMenuOpen ? t.closeMenu : t.openMenu}
+            onClick={() => setMobileMenuOpen(open => !open)}>
+            {mobileMenuOpen
+              ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19" /></svg>
+              : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>}
+          </button>
+        </div>
+        <input ref={input} type="file" accept={importAccept} hidden onChange={e => { void importFile(e.target.files?.[0]); e.target.value = ''; }} />
+        <div id="docagent-navigation" ref={sidebarPanel} className={`sidebar-content ${mobileMenuOpen ? 'open' : ''}`}>
         {brand}
         <button className="new-button" disabled={locked} onClick={() => void create()}>{plusIcon} {t.newDoc}</button>
         <div className="sidebar-tools">
@@ -463,24 +443,24 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
           <select aria-label={t.examples} value="" disabled={locked} onChange={e => { const lang = e.target.value as Language; if (lang) void createSample(lang); }}>
             <option value="">{t.examples}</option><option value="fr">Français</option><option value="en">English</option><option value="ar">العربية</option>
           </select>
-          <input ref={input} type="file" accept={importAccept} hidden onChange={e => { void importFile(e.target.files?.[0]); e.target.value = ''; }} />
         </div>
         <div className="sidebar-heading">{t.recentDocs}<span>{documents.length}</span></div>
         <nav aria-label={t.documents}>
           {documents.map(item => <button className={`doc-link ${doc?.id === item.id ? 'active' : ''}`} key={item.id} disabled={locked} onClick={() => { if (mayLeave()) load(item); }}>
-            <span className="doc-icon">{fileIcon}</span><span><strong dir="auto">{item.title}</strong><small>v{item.version} · {new Date(item.updated_at).toLocaleDateString(language)}</small></span>
+            <span className="doc-icon">{fileIcon}</span><span><strong dir="auto">{doc?.id === item.id ? title.trim() || t.untitled : item.title}</strong><small>v{item.version} · {new Date(item.updated_at).toLocaleDateString(language)}</small></span>
           </button>)}
         </nav>
         <div className="sidebar-bottom">
-          <div className="privacy-card">{lockIcon}<p>{t.privacy}</p></div>
           <div className="user-row">
             <span className="avatar" aria-hidden="true">{user.email[0].toUpperCase()}</span>
             <span className="user-name" title={user.email}>{user.email}</span>
             <button className="sidebar-logout" disabled={locked} aria-label={t.signout} title={t.signout} onClick={logout}>{logoutIcon}</button>
           </div>
-          <div className="user-settings">{languageSelect}{designTrigger}</div>
+          <div className="user-settings">{languageSelect}</div>
+        </div>
         </div>
       </aside>
+      {mobileMenuOpen && <button type="button" className="mobile-nav-backdrop" aria-label={t.closeMenu} onClick={() => setMobileMenuOpen(false)} />}
       <main className="workspace">
         <header className="topbar">
           <div className="topbar-title"><strong dir="auto">{doc ? (title.trim() || t.untitled) : t.documents}</strong>
@@ -493,8 +473,8 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
               <button type="button" className="on" aria-pressed="true">{t.editTab}</button>
               <button type="button" className="toolbar-history" disabled={locked} onClick={openHistory}>{t.history}</button>
             </div>
-            <button className="icon-button" disabled={locked || !undo.length} title={t.undo} aria-label={t.undo} onClick={() => {
-              setContent(undo[undo.length - 1]); setUndo(list => list.slice(0, -1)); setManualEdit(true);
+             <button className="icon-button" disabled={locked || !undo.length} title={t.undo} aria-label={t.undo} onClick={() => {
+               updateContent(undo[undo.length - 1]); setUndo(list => list.slice(0, -1)); setManualEdit(true); setSelection('');
             }}>{undoIcon}</button>
             <div className="export-menu-wrap">
               <button type="button" className="primary export-trigger" aria-haspopup="menu" aria-expanded={exportOpen} disabled={locked || !content.trim()}
@@ -544,7 +524,7 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
               <div className="empty-composer">
                 <form className="text-composer" onSubmit={e => {
                   e.preventDefault();
-                  if (draftText.trim()) void create(draftText, t.untitled, true);
+                   if (draftText.trim()) void create(draftText, undefined, true);
                 }}>
                   <label htmlFor="docagent-draft">{t.editor}</label>
                   <textarea id="docagent-draft" aria-describedby="docagent-import-formats" value={draftText} onChange={e => setDraftText(e.target.value)}
@@ -572,10 +552,14 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
                   <span className="panel-count">{content.length.toLocaleString(language)} / 40 000 {t.chars}</span>
                 </div>
                 <textarea className="document-title" rows={1} aria-label={t.title} value={title} maxLength={160} disabled={locked} dir="auto"
-                  onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} onChange={e => setTitle(e.target.value.replace(/\n/g, ' '))} />
+                   onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} onChange={e => { setTitle(e.target.value.replace(/\n/g, ' ')); setAutoTitle(false); }} />
                 <p className="doc-meta">{sourceFormat && <>{t.importedFrom} .{sourceFormat} · </>}{t.modifiedOn} {new Date(doc.updated_at).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' })}{sourceFormat && <> · {t.contentOnly}</>}</p>
                 <textarea className="document-editor" aria-label={t.editor} placeholder={t.placeholder} value={content} maxLength={40000} disabled={locked} dir="auto"
-                  onChange={e => { setContent(e.target.value); setManualEdit(true); setSelection(''); }}
+                   onChange={e => {
+                     const next = e.target.value;
+                     updateContent(next);
+                     setManualEdit(true); setSelection('');
+                   }}
                   onSelect={e => { const el = e.currentTarget; setSelection(el.value.substring(el.selectionStart, el.selectionEnd)); }} />
                 <div className="editor-footer">
                   <div className="footer-counts">{countChips}</div>
@@ -604,74 +588,32 @@ export default function DocAgent({ apiBase = '/api' }: DocAgentProps) {
                 <div className="assistant-results" aria-live="polite">
                   {resultsTab === 'recent' ? <div className="recent-list">{runs.length === 0 ? <p className="muted">{t.noRuns}</p>
                     : runs.map(item => <button key={item.id} disabled={locked || dirty} onClick={() => { setRun(item); setDecisions({}); setManualEdit(false); setResultsTab('results'); }}>
-                      <strong>{t[item.action]}</strong><small>v{item.document_version} · {new Date(item.created_at).toLocaleString(language)}</small></button>)}</div>
+                      <strong>{t[item.action]}</strong><small>v{item.document_version} · {new Date(item.created_at).toLocaleString(language)}</small>
+                      {item.action === 'chat' && item.request && <span dir="auto">{item.request}</span>}</button>)}</div>
                   : aiBusy ? <div className="result-empty"><div className="spinner" /><h3>{t.running}</h3><p>{t.runningHelp}</p></div>
                     : !run ? <div className="result-empty"><span className="large-spark">{sparkIcon}</span><h3>{t.ready}</h3><p>{t.readyText}</p></div>
-                    : <div className="result-content">
-                      <div className="result-meta">{t[run.action]} <span>v{run.document_version}</span></div>
-                      {(stale || manualEdit) && <div className="notice">{stale ? t.stale : t.manual}</div>}
-                      {(run.action === 'verify' || run.result.issues.length > 0) && <div className="issue-summary">
-                        <strong>{t.toReview}</strong>
-                        <div>{countChips.length ? countChips : <span className="muted">{t.noIssues}</span>}</div>
-                      </div>}
-                      <h3>{t.summary}</h3><div className="summary-text" dir="auto">{run.result.summary}</div>
-                      {run.result.analysis && <section className="analysis-details">
-                        <h3 dir="auto">{run.result.analysis.topic}</h3>
-                        <p className="summary-text" dir="auto"><strong>{t.purpose} : </strong>{run.result.analysis.purpose}</p>
-                        <p className="muted">{t.sourceLanguage} : {run.result.analysis.documentLanguage}</p>
-                        <h3>{t.sections}</h3><ul>{run.result.analysis.sections.map((section, i) => <li key={i} dir="auto">{section}</li>)}</ul>
-                        <h3>{t.facts}</h3>{run.result.analysis.keyFacts.map((fact, i) => <article className="fact-card" key={i}><p dir="auto">{fact.fact}</p><blockquote dir="auto">{fact.evidence}</blockquote></article>)}
-                      </section>}
-                      {run.result.structuredDocument && <section className="report-preview">
-                        <h3>{t.structuredReport}</h3><h4 dir="auto">{run.result.structuredDocument.title}</h4>
-                        {run.result.structuredDocument.sections.map((section, i) => <div key={i}><h4 dir="auto">{section.heading}</h4><p dir="auto">{section.content}</p></div>)}
-                        {run.result.structuredDocument.missingInformation.length > 0 && <><h4>{reportLabels[language].missing}</h4><ul>{run.result.structuredDocument.missingInformation.map((item, i) => <li dir="auto" key={i}>{item}</li>)}</ul></>}
-                      </section>}
-                      {run.result.synthesis && <section className="report-preview">
-                        <h3>{t.synthesisReport}</h3><p dir="auto">{run.result.synthesis.overview}</p>
-                        {(['keyPoints', 'decisions', 'nextSteps', 'uncertainties'] as const).map(key => run.result.synthesis![key].length > 0 && <div key={key}><h4>{reportLabels[language][key]}</h4><ul>{run.result.synthesis![key].map((item, i) => <li dir="auto" key={i}>{item}</li>)}</ul></div>)}
-                      </section>}
-                      {run.result.issues.length > 0 && <><h3>{t.findings} <span className="count">{run.result.issues.length}</span></h3>
-                        {run.result.issues.map((issue, index) => <article className={`issue ${issue.severity} ${issue.kind ?? ''}`} key={index}>
-                          <div className="issue-head"><span className="issue-number">{index + 1}</span>
-                            <span className="issue-badge">{t[`kind_${issue.kind ?? issue.severity}`]}</span></div>
-                          <p dir="auto">{issue.description}</p>
-                          {issue.evidence.length > 0 && <details><summary>{t.evidence}</summary>{issue.evidence.map((text, i) => <blockquote dir="auto" key={i}>{text}</blockquote>)}</details>}
-                        </article>)}</>}
-                      {!run.result.issues.length && run.action === 'verify' && <p className="muted">{t.allClear}</p>}
-                      {run.result.suggestions.length > 0 && <><h3>{t.suggestions} <span className="count">{run.result.suggestions.length}</span></h3>
-                        {run.result.suggestions.map((suggestion, index) => <article className="suggestion" key={index}>
-                          <p className="suggestion-explanation" dir="auto">{suggestion.explanation}</p>
-                          <div className="diff-before"><small>{t.before}</small><del dir="auto">{suggestion.original}</del></div>
-                          <div className="diff-after"><small>{t.after}</small><ins dir="auto">{suggestion.replacement}</ins></div>
-                          <div className="suggestion-actions">{decisions[index] ? <span className="decision">{t[decisions[index]]}</span> : <>
-                            <button disabled={locked || stale || manualEdit} className="accept" onClick={() => accept(index)}>{checkIcon} {t.accept}</button>
-                            <button disabled={locked || stale || manualEdit} onClick={() => setDecisions(list => ({ ...list, [index]: 'rejected' }))}>{t.reject}</button>
-                          </>}</div>
-                        </article>)}</>}
-                      <div className="result-export"><span>{t.resultExport}</span><button disabled={locked} onClick={() => downloadResult('md')}>Markdown</button><button disabled={locked} onClick={() => downloadResult('json')}>JSON</button></div>
-                    </div>}
+                    : <RunResult run={run} language={language} stale={stale} manualEdit={manualEdit}
+                        locked={locked} decisions={decisions}
+                        conversation={runs.filter(item => item.action === 'chat' && item.document_version === run.document_version
+                          && item.id !== run.id && item.created_at <= run.created_at).slice(0, 4).reverse()}
+                        countChips={countChips} hasIssues={countChips.length > 0}
+                        checkIcon={checkIcon} accept={accept} reject={index => setDecisions(list => ({ ...list, [index]: 'rejected' }))}
+                        downloadResult={downloadResult} />}
                 </div>
                 <form className="chat-box" onSubmit={e => {
                   e.preventDefault();
-                  if (/^\/\d+$/.test(question.trim())) {
-                    if (submitDesignCommand(question)) setQuestion('');
-                    else setError(t.designInvalid);
-                    return;
-                  }
                   if (question.trim()) void act('chat');
                 }}>
                   <label htmlFor="docagent-request" className="visually-hidden">{t.instruction}</label>
                   {selection && <small className="selection-note">{t.selection}</small>}
                   <div><textarea id="docagent-request" rows={1} aria-label={t.instruction} aria-describedby="docagent-instruction-help" placeholder={t.question} value={question} maxLength={2000} disabled={locked} onChange={e => setQuestion(e.target.value)} />
-                    <button className="primary" aria-label={t.send} title={t.send} disabled={locked || !question.trim() || (!content.trim() && !/^\/\d+$/.test(question.trim()))}>{arrowUpIcon}</button></div>
+                    <button className="primary" aria-label={t.send} title={t.send} disabled={locked || !question.trim() || !content.trim()}>{arrowUpIcon}</button></div>
                   <small id="docagent-instruction-help">{t.instructionHelp}</small>
                 </form>
               </section>
             </div>}
         </div>
       </main>
-      {designGallery}
       {versions && <div className="modal-backdrop"><section className="history-modal" role="dialog" aria-modal="true" aria-label={t.history}>
         <div className="modal-heading"><h2>{t.history}</h2><button onClick={() => setVersions(null)} aria-label={t.close}>×</button></div>
         {versions.map(item => <article key={item.version}><div><strong>{t.version} {item.version}</strong><small>{new Date(item.created_at).toLocaleString(language)}</small></div>

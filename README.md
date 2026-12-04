@@ -74,7 +74,9 @@ npm run dev --workspace frontend
 - Imports TXT, Markdown, PDF textuel, Word `.docx`/`.doc`, Excel `.xlsx`/`.xls`, CSV, PowerPoint `.pptx`/`.ppt`, OpenDocument `.odt`/`.ods`, RTF, HTML et XML, jusqu'à 8 Mo et 40 000 caractères. Les titres, listes et tableaux Word/OpenDocument sont conservés sous forme structurée.
 - Extraction isolée dans un sous-processus borné (mémoire, durée, taille décompressée) ; macros, scripts, formules et ressources externes ne sont jamais exécutés.
 - Interface française, anglaise et arabe avec disposition RTL.
-- Dix designs numérotés de `/1` à `/10`, disponibles depuis le bouton **Designs** ou en tapant la commande dans la conversation ; le design **/5 Forêt** est sélectionné par défaut et le choix est conservé sur l'appareil.
+- Sur smartphone et tablette, navigation repliable avec accès clavier et raccourci Échap ; éditeur et assistant adaptent leurs dimensions à la largeur disponible.
+- Les questions documentaires affichent le fil des échanges sur la version courante du document ; les résultats récents permettent de le retrouver après rechargement.
+- Design n°4 **Bureau** conservé comme style unique. Le titre des nouveaux documents et des imports est proposé automatiquement à partir de leur contenu et reste modifiable.
 - Cinq fonctions distinctes : analyse du contenu, amélioration rédactionnelle, vérification de cohérence, structuration en rapport et synthèse/export.
 - Corrections, reformulations et simplifications ciblées par la consigne et la sélection.
 - Synthèses structurées et conversation documentaire avec contexte récent.
@@ -214,6 +216,8 @@ Le serveur écoute volontairement sur `127.0.0.1`. Pour un conteneur ou une plat
 
 Ces variables sont définies dans `backend/.env`. Ne jamais préfixer la clé avec `VITE_`, l'envoyer au frontend ou la publier dans Git. `.env` et `data/` sont ignorés dans tous les dossiers.
 
+**Avant toute mise en ligne :** si une clé Groq a déjà été affichée dans une conversation, un journal ou une capture, la révoquer dans le tableau de bord Groq et en créer une nouvelle. Remplacer ensuite la valeur dans `backend/.env` ou les secrets de l'hébergeur. Le code ne peut pas révoquer une clé à la place de son propriétaire.
+
 ## Limites et précautions
 
 - Les formats Office, OpenDocument, PDF et web sont lus comme du texte : feuilles converties en lignes, texte des diapositives, sans images, graphiques, macros ni formules recalculées. Les titres, listes et tableaux Word/OpenDocument/HTML sont reconstruits à l'export ; les colonnes et styles exacts ne sont pas préservés. Les notes d'extraction affichées après l'import sont à vérifier.
@@ -224,6 +228,6 @@ Ces variables sont définies dans `backend/.env`. Ne jamais préfixer la clé av
 - Les actions IA transmettent le texte et la demande à Groq. Examiner ses conditions et les exigences de confidentialité avant d'utiliser des données réelles.
 - Le prototype ne revendique pas une conformité RGPD/AI Act. La suppression d'un document ne contrôle pas les traitements déjà réalisés par un fournisseur externe ni les sauvegardes.
 - Avant exposition publique : audit de sécurité, stratégie de sauvegarde/rétention, récupération de mot de passe et validation d'e-mail. L'extraction de fichiers est déjà isolée dans un sous-processus borné, mais le prototype n'inclut pas les deux dernières fonctionnalités.
-- Les polices Google Fonts font l'objet d'un chargement externe ; les héberger localement ou retirer l'import CSS selon vos exigences de confidentialité.
+- Les polices Inter et IBM Plex Sans Arabic sont empaquetées localement dans le frontend : aucun chargement depuis Google Fonts n'est nécessaire.
 
 Voir [`PLAN.md`](PLAN.md) pour le plan et [`defi.md`](defi.md) pour l'énoncé.

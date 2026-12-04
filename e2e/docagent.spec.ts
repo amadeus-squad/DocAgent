@@ -40,6 +40,9 @@ async function action(page: Page, name: string) {
 test('registration, text input, editing, exports, history, imports, languages, deletion and login', async ({ page }) => {
   await register(page, 'workflow');
   await createDocument(page);
+  await expect(page.getByRole('textbox', { name: 'Titre du document' })).toHaveValue('Rapport fictif : atelier numérique.');
+  await expect(page.locator('.sidebar .privacy-card')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Designs' })).toHaveCount(0);
   await page.getByRole('textbox', { name: 'Titre du document' }).fill('Mon rapport');
   await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
   await expect(page.locator('.version-pill')).toHaveText('v2');
@@ -59,7 +62,7 @@ test('registration, text input, editing, exports, history, imports, languages, d
   await dialog.getByRole('button', { name: 'Restaurer', exact: true }).last().click();
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('.version-pill')).toHaveText('v3');
-  await expect(page.getByRole('textbox', { name: 'Titre du document' })).toHaveValue('Document sans titre');
+  await expect(page.getByRole('textbox', { name: 'Titre du document' })).toHaveValue('Rapport fictif : atelier numérique.');
 
   for (const [name, buffer, expected] of [
     ['texte.txt', Buffer.from(sample), '24 inscrits'],
@@ -72,9 +75,11 @@ test('registration, text input, editing, exports, history, imports, languages, d
     ['notes.rtf', Buffer.from(String.raw`{\rtf1\ansi Bonjour \b gras\b0.}`), 'Bonjour gras.'],
     ['ancien.doc', readFileSync(new URL('../backend/test-fixtures/legacy-word.doc', import.meta.url)), 'This is a test of reviewing'],
   ] as const) {
+    const imported = page.waitForResponse(response => response.url().endsWith('/api/import') && response.request().method() === 'POST');
     await page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
-    await expect(page.getByRole('textbox', { name: 'Titre du document' })).toHaveValue(name.replace(/\.[^.]+$/, ''));
+    expect((await imported).status()).toBe(200);
     await expect(page.locator('.document-editor')).toHaveValue(new RegExp(expected));
+    await expect(page.getByRole('textbox', { name: 'Titre du document' })).not.toHaveValue(name.replace(/\.[^.]+$/, ''));
     await expect(page.getByRole('alert')).toHaveCount(0);
   }
   // The imported legacy Word file can be downloaded again in a modern format,
@@ -138,6 +143,28 @@ test('five functions, acceptance/refusal, synthesis exports and chat (AI simulat
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
+test('document conversation keeps its questions and answers after reload (AI simulated)', async ({ page }) => {
+  await register(page, 'conversation');
+  await createDocument(page);
+  const prompt = page.getByRole('textbox', { name: 'Consigne ou question (facultative)', exact: true });
+  for (const question of ['Combien de places ?', 'Et le budget ?']) {
+    const response = page.waitForResponse(result => result.url().endsWith('/run') && result.request().method() === 'POST');
+    await prompt.fill(question);
+    await page.getByRole('button', { name: 'Envoyer', exact: true }).click();
+    expect((await response).status()).toBe(200);
+  }
+  await expect(page.locator('.conversation-question')).toHaveText(['VousCombien de places ?', 'VousEt le budget ?']);
+  await expect(page.locator('.conversation-answer')).toContainText('budget est à compléter');
+  await page.reload();
+  await page.locator('.sidebar .doc-link').first().click();
+  await page.getByRole('tab', { name: /Résultats récents/ }).click();
+  await expect(page.locator('.recent-list')).toContainText('Et le budget ?');
+  await page.locator('.recent-list button').filter({ hasText: 'Et le budget ?' }).click();
+  await expect(page.locator('.conversation-question')).toHaveText(['VousCombien de places ?', 'VousEt le budget ?']);
+  await expect(page.locator('.conversation-answer')).toContainText('budget est à compléter');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('plain-text 429 is shown as a rate limit, not a server outage', async ({ page }) => {
   await page.goto('/');
   await page.route('**/api/auth/login', route => route.fulfill({ status: 429, contentType: 'text/plain', body: 'Too many requests' }));
@@ -158,14 +185,49 @@ test('missing backend at startup is visible rather than silently ignored', async
 test('mobile layout and Arabic text entry', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await register(page, 'mobile');
+  const openMenu = page.getByRole('button', { name: 'Ouvrir le menu' });
+  await expect(openMenu).toBeVisible();
+  await expect(page.locator('#docagent-navigation')).toBeHidden();
+  await openMenu.click();
+  await expect(page.locator('#docagent-navigation')).toBeVisible();
   await page.getByRole('combobox', { name: 'Langue / Language / اللغة' }).selectOption('ar');
+  await page.getByRole('button', { name: 'إغلاق القائمة' }).first().click();
+  await expect(page.locator('#docagent-navigation')).toBeHidden();
   await page.getByRole('textbox', { name: 'المستند', exact: true }).fill('تقرير تجريبي: ورشة قراءة تضم 24 مشاركًا.');
   await page.getByRole('button', { name: /إنشاء أول مستند/ }).click();
   await expect(page.locator('.document-editor')).toHaveValue(/24/);
+  await expect(page.getByRole('textbox', { name: 'عنوان المستند' })).toHaveValue('تقرير تجريبي: ورشة قراءة تضم 24 مشاركًا.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.getByRole('button', { name: 'التصاميم' }).click();
-  await expect(page.getByRole('dialog').locator('.design-card')).toHaveCount(10);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('mobile navigation keeps the editor available at narrow and tablet widths', async ({ page }) => {
+  const externalFontRequests: string[] = [];
+  page.on('request', request => {
+    if (/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//.test(request.url())) externalFontRequests.push(request.url());
+  });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await register(page, 'responsive');
+  await page.getByRole('button', { name: 'Ouvrir le menu' }).click();
+  await expect(page.getByRole('button', { name: 'Nouveau document' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#docagent-navigation')).toBeHidden();
+  await createDocument(page);
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.locator('.document-editor')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `No horizontal overflow at ${width}px`).toBe(true);
+    if (width === 390) {
+      const editorHeight = await page.locator('.editor-panel').evaluate(element => element.getBoundingClientRect().height);
+      const assistantTop = await page.locator('.assistant-panel').evaluate(element => element.getBoundingClientRect().top);
+      expect(editorHeight, 'Mobile document editor should not consume the entire screen').toBeLessThan(540);
+      expect(assistantTop, 'Mobile AI assistant should be discoverable near the first screen').toBeLessThan(850);
+    }
+  }
+  expect(externalFontRequests).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByRole('button', { name: 'Ouvrir le menu' }).click();
+  await page.getByRole('button', { name: 'Nouveau document' }).click();
+  await expect(page.locator('#docagent-navigation')).toBeHidden();
 });
 
 test('real Vite proxy returns explicit JSON when the backend port is closed', async ({ page }) => {
@@ -196,42 +258,36 @@ test('targeted correction and undo preserve the rest of the source (AI simulated
   await expect(page.locator('.suggestion')).toHaveCount(1);
   await page.getByRole('button', { name: /Accepter/ }).click();
   await expect(editor).toHaveValue(sample.replace(selection, 'Les participants doivent apporter leur ordinateur.'));
+  await expect(page.locator('.selection-note')).toHaveCount(0);
   await page.getByRole('button', { name: 'Annuler la dernière modification', exact: true }).click();
   await expect(editor).toHaveValue(sample);
+  await action(page, 'Analyser');
 });
 
-test('ten designs can be chosen with /1…/10 and persist across login, reload and RTL', async ({ page }) => {
+test('design 4 stays fixed and automatically generated titles remain editable', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', '5');
-  await page.getByRole('button', { name: 'Designs' }).click();
-  const gallery = page.getByRole('dialog', { name: 'Choisissez un design' });
-  await expect(gallery.locator('.design-card')).toHaveCount(10);
-  await expect(gallery.getByRole('button', { name: '/5 · Quicky' })).toHaveAttribute('aria-pressed', 'true');
-  await gallery.getByLabel('Commande de design').fill('/9');
-  await gallery.getByRole('button', { name: 'Appliquer' }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', '9');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', '4');
+  await page.evaluate(() => localStorage.setItem('docagent-design', '9'));
   await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', '9');
-
-  await register(page, 'designs');
-  await page.getByRole('button', { name: 'Designs' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '/2 · Minuit' }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', '2');
-  await createDocument(page);
-  const instruction = page.getByRole('textbox', { name: 'Consigne ou question (facultative)' });
-  await instruction.fill('/10');
-  await page.getByRole('button', { name: 'Envoyer' }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', '10');
-  await expect(instruction).toBeEmpty();
-  await expect(page.locator('.result-content')).toHaveCount(0);
-  await instruction.fill('/11');
-  await page.getByRole('button', { name: 'Envoyer' }).click();
-  await expect(page.getByRole('alert')).toContainText('/1 à /10');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', '10');
-  await page.getByRole('combobox', { name: 'Langue / Language / اللغة' }).selectOption('ar');
-  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-  await page.getByRole('button', { name: 'التصاميم' }).click();
-  await expect(page.getByRole('dialog').locator('.design-card')).toHaveCount(10);
-  await page.getByRole('dialog').getByRole('button', { name: '/5 · كويكي' }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', '5');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', '4');
+  await register(page, 'titles');
+  await page.getByRole('button', { name: 'Nouveau document' }).click();
+  const title = page.getByRole('textbox', { name: 'Titre du document' });
+  const editor = page.locator('.document-editor');
+  await expect(title).toHaveValue('Document sans titre');
+  await editor.fill('# Mon étude\n\nPremier texte.');
+  await expect(title).toHaveValue('Mon étude');
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await page.reload();
+  await page.locator('.sidebar .doc-link').filter({ hasText: 'Mon étude' }).click();
+  await expect(title).toHaveValue('Mon étude');
+  await editor.fill('# Nouvelle étude\n\nPremier texte.');
+  await expect(title).toHaveValue('Nouvelle étude');
+  await title.fill('Titre choisi');
+  await editor.fill('# Texte modifié\n\nDeuxième texte.');
+  await expect(title).toHaveValue('Titre choisi');
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+  await page.reload();
+  await page.locator('.sidebar .doc-link').filter({ hasText: 'Titre choisi' }).click();
+  await expect(title).toHaveValue('Titre choisi');
 });

@@ -51,6 +51,8 @@ export interface Run {
   action: Action;
   document_version: number;
   result: AgentResult;
+  /** User instruction that produced this answer (older runs may not have one). */
+  request?: string;
   created_at: string;
 }
 export interface Version {

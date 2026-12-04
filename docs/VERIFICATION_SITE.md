@@ -24,9 +24,10 @@ La situation exacte rencontrée précédemment dans le navigateur de l'utilisate
 
 | Commande | Résultat | Portée |
 | --- | --- | --- |
-| `npm test` | 33 tests backend et 7 tests client | Contrats, prompts, SDK avec fournisseur simulé, fichiers, sécurité, structure des tableaux, designs, exports, versions et gestion des erreurs |
-| `npm run test:e2e` | 8 scénarios Chrome réussis | Interface réelle, choix des designs et commandes `/1`…`/10`, frontend et backend réels, base temporaire, IA simulée |
+| `npm test` | 33 tests backend et 7 tests client | Contrats, prompts, SDK avec fournisseur simulé, fichiers, sécurité, structure des tableaux, titres automatiques, exports, versions et gestion des erreurs |
+| `npm run test:e2e` | 10 scénarios Chrome réussis | Interface réelle, titres automatiques, navigation mobile, conversation retrouvée après rechargement, absence de débordement de 320 à 1440 px, design fixe, frontend et backend réels, base temporaire, IA simulée |
 | `npm run build` | Réussi | Vérification TypeScript et compilation de production |
+| `npm audit --omit=dev` | 0 vulnérabilité signalée | Vérification des dépendances de production ; ne remplace pas un audit de sécurité |
 | `npm run test:groq` | 11 scénarios réussis lors de la suite complète | Configuration réelle, contrats JSON et critères automatiques ; voir `GROQ_TESTS.md` |
 | Relecture et retests Groq ciblés | 2 retests réussis | Synthèse conservant les deux dates incertaines et titres de sections en arabe ; voir `groq-semantic-review.json` |
 
@@ -45,6 +46,8 @@ La situation exacte rencontrée précédemment dans le navigateur de l'utilisate
 11. Affichage d'une limitation 429 sans faux message de serveur indisponible.
 12. Affichage d'une panne au démarrage et vérification d'un vrai proxy pointant vers un port fermé.
 13. Correction sur un passage sélectionné, préservation du reste du texte et annulation.
+14. Navigation repliable au clavier et contrôle des débordements de 320 à 1440 px ; vérification que les polices ne sont pas téléchargées depuis Google Fonts.
+15. Deux questions successives, affichage des échanges et consultation de ce fil après rechargement depuis les résultats récents.
 
 Consulter `GROQ_TESTS.md` pour le statut séparé des appels Groq réels, y compris les échecs et blocages. Un parcours testé avec des réponses simulées prouve le fonctionnement de l'intégration, pas la qualité des réponses d'un modèle distant.
 

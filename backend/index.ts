@@ -172,7 +172,10 @@ app.get('/api/documents/:id/runs', (req, res) => {
   const doc = ownedDocument(String(req.params.id), res);
   if (!doc) return;
   const rows = db.prepare('SELECT id, action, document_version, result, created_at FROM runs WHERE document_id = ? ORDER BY created_at DESC LIMIT 20').all(doc.id);
-  res.json(rows.map(row => ({ ...row, result: JSON.parse(row.result as string) })));
+  res.json(rows.map(row => {
+    const { userRequest, ...result } = JSON.parse(row.result as string);
+    return { ...row, result, request: userRequest || '' };
+  }));
 });
 
 const aiLimit = rateLimit({ windowMs: 60_000, limit: 6, keyGenerator: (_req, res) => res.locals.user.id, handler: limitResponse });
@@ -206,7 +209,7 @@ app.post('/api/documents/:id/run', aiLimit, async (req, res) => {
       res.status(409).json({ error: 'Document modifié pendant l’analyse. Relancez / Document changed. Run again.' });
       return;
     }
-    const run = { id: randomUUID(), action: data.action, document_version: doc.version, result, created_at: new Date().toISOString() };
+    const run = { id: randomUUID(), action: data.action, document_version: doc.version, result, request: data.request, created_at: new Date().toISOString() };
     db.prepare('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?)').run(run.id, doc.id, run.action, run.document_version, JSON.stringify({ ...result, userRequest: data.request }), run.created_at);
     res.json(run);
   } finally { running.delete(userId); }
