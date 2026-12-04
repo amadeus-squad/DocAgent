@@ -20,8 +20,8 @@ export const designs: Design[] = [
   {
     id: '2',
     name: { fr: 'Minuit', en: 'Midnight', ar: 'منتصف الليل' },
-    tagline: { fr: 'Bleu nuit dense et reflets cyan.', en: 'Dense navy with cyan highlights.', ar: 'أزرق ليلي عميق ولمسات سماوية.' },
-    swatches: ['#0e1726', '#38bdf8', '#a5b4fc'],
+    tagline: { fr: 'Mode sombre Quicky : nuit profonde, bleu et cyan.', en: 'Quicky dark mode: deep night, blue and cyan.', ar: 'الوضع الداكن لكويكي: ليل عميق وأزرق وسماوي.' },
+    swatches: ['#0a0e17', '#4d94ff', '#00e0ff'],
   },
   {
     id: '3',
@@ -37,9 +37,9 @@ export const designs: Design[] = [
   },
   {
     id: '5',
-    name: { fr: 'Forêt', en: 'Forest', ar: 'غابة' },
-    tagline: { fr: 'Vert mousse apaisant et lumière naturelle.', en: 'Calming moss green and natural light.', ar: 'أخضر طحلبي هادئ وضوء طبيعي.' },
-    swatches: ['#eef2e9', '#2f5d3a', '#b0862f'],
+    name: { fr: 'Quicky', en: 'Quicky', ar: 'كويكي' },
+    tagline: { fr: 'Bleu électrique et blanc net, inspiré de Quicky Prime.', en: 'Electric blue on crisp white, inspired by Quicky Prime.', ar: 'أزرق كهربائي وأبيض ناصع، مستوحى من Quicky Prime.' },
+    swatches: ['#f8fafc', '#0066ff', '#00e0ff'],
   },
   {
     id: '6',

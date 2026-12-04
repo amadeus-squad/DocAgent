@@ -23,6 +23,12 @@ async function createDocument(page: Page) {
   await page.getByRole('button', { name: /Créer mon premier document/ }).click();
   await expect(page.locator('.document-editor')).toHaveValue(sample);
 }
+/** Download through the Export menu: Exporter → Télécharger un fichier… → format. */
+async function downloadAs(page: Page, format: string) {
+  await page.getByRole('button', { name: /Exporter/ }).click();
+  await page.getByRole('menuitem', { name: /Télécharger un fichier/ }).click();
+  await page.locator(`[role="menuitem"][data-format="${format}"]`).click();
+}
 async function action(page: Page, name: string) {
   const response = page.waitForResponse(response => response.url().endsWith('/run') && response.request().method() === 'POST');
   await page.locator('.action-grid').getByRole('button', { name: new RegExp(name) }).click();
@@ -39,7 +45,7 @@ test('registration, text input, editing, exports, history, imports, languages, d
   await expect(page.locator('.version-pill')).toHaveText('v2');
   for (const format of ['txt', 'md', 'json']) {
     const downloaded = page.waitForEvent('download');
-    await page.getByRole('combobox', { name: 'Exporter', exact: true }).selectOption(format);
+    await downloadAs(page, format);
     const file = await downloaded;
     const data = readFileSync((await file.path())!, 'utf8');
     expect(data).toContain('24 inscrits');
@@ -74,7 +80,7 @@ test('registration, text input, editing, exports, history, imports, languages, d
   // The imported legacy Word file can be downloaded again in a modern format,
   // with the edited content and without the original binary layout.
   const sourceDownload = page.waitForEvent('download');
-  await page.getByRole('combobox', { name: 'Exporter', exact: true }).selectOption('doc');
+  await downloadAs(page, 'doc');
   const sourceFile = await sourceDownload;
   expect(sourceFile.suggestedFilename()).toMatch(/\.docx$/);
   const roundTrip = await extractDocument(sourceFile.suggestedFilename(), readFileSync((await sourceFile.path())!));
@@ -200,7 +206,7 @@ test('ten designs can be chosen with /1…/10 and persist across login, reload a
   await page.getByRole('button', { name: 'Designs' }).click();
   const gallery = page.getByRole('dialog', { name: 'Choisissez un design' });
   await expect(gallery.locator('.design-card')).toHaveCount(10);
-  await expect(gallery.getByRole('button', { name: '/5 · Forêt' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(gallery.getByRole('button', { name: '/5 · Quicky' })).toHaveAttribute('aria-pressed', 'true');
   await gallery.getByLabel('Commande de design').fill('/9');
   await gallery.getByRole('button', { name: 'Appliquer' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', '9');
@@ -226,6 +232,6 @@ test('ten designs can be chosen with /1…/10 and persist across login, reload a
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await page.getByRole('button', { name: 'التصاميم' }).click();
   await expect(page.getByRole('dialog').locator('.design-card')).toHaveCount(10);
-  await page.getByRole('dialog').getByRole('button', { name: '/5 · غابة' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '/5 · كويكي' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', '5');
 });
