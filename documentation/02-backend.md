@@ -7,9 +7,9 @@ Le backend est une application **Node.js + TypeScript** exécutée avec `tsx` :
 - développement : `tsx watch index.ts` ;
 - production : `tsx index.ts` ;
 - compilation de vérification : `tsc --noEmit` (aucun artefact JS n'est généré) ;
-- écoute : `127.0.0.1:${PORT}`, `PORT` valant `3001` par défaut.
+- écoute : `127.0.0.1:${PORT}` en développement, `0.0.0.0:${PORT}` en production (`HOST` facultatif).
 
-`node:sqlite` est utilisé directement, sans serveur de base ni ORM. Node affiche un avertissement `ExperimentalWarning` au démarrage : c'est le comportement attendu de l'API SQLite native.
+La base est PostgreSQL via le pool asynchrone `pg`. `DATABASE_URL` est obligatoire ; les tables sont initialisées avant l'ouverture du port. L'ancien SQLite n'est lu que par l'outil facultatif de migration.
 
 Le chargement de l'environnement est centralisé dans `backend/env.ts` :
 
@@ -20,7 +20,7 @@ import { resolve } from 'node:path';
 config({ path: resolve(import.meta.dirname, '.env') });
 ```
 
-Le chemin est résolu depuis le dossier `backend/`, indépendamment du répertoire courant. `db.ts` importe également `./env.js` avant d'ouvrir la base.
+Le chemin de `.env` est résolu depuis `backend/`, indépendamment du répertoire courant. `db.ts` importe également `./env.js` avant de créer le pool.
 
 ## 2. Point d'entrée et ordre des middlewares
 
@@ -40,9 +40,9 @@ app.post('/api/auth/login', authLimit, ...);
 app.use('/api', session);
 // routes authentifiées
 app.use('/api', notFound);
-app.use(express.static(dist)); // si frontend/dist existe
 app.use(gestionnaireErreurs);
-app.listen(port, '127.0.0.1');
+await initializeDatabase();
+app.listen(port, host);
 ```
 
 ### Détail de l'ordre
@@ -59,8 +59,7 @@ app.listen(port, '127.0.0.1');
 | 8 | Middleware de session | Vérifie le cookie et charge `res.locals.user` |
 | 9 | Routes métier | Documents, IA, import, export |
 | 10 | 404 API | Toute route `/api` non trouvée renvoie un JSON |
-| 11 | Statique | Sert `frontend/dist` si présent, avec fallback SPA |
-| 12 | Gestionnaire d'erreurs | Traduit les erreurs connues en statuts JSON |
+| 11 | Gestionnaire d'erreurs | Traduit les erreurs connues en statuts JSON |
 
 `GET /api/health` est volontairement déclaré **avant** le contrôle d'origine et la session : il est public. Il est toutefois soumis au rate limit global puisqu'il est monté sous `/api`.
 
@@ -68,8 +67,9 @@ app.listen(port, '127.0.0.1');
 
 | Fichier | Responsabilité | Dépendances notables |
 | --- | --- | --- |
-| `index.ts` | Application Express, routes, auth, erreurs, statique | `express`, `helmet`, `bcryptjs`, `zod`, `multer` |
-| `db.ts` | Connexion `node:sqlite`, schéma, migration additive | `node:sqlite` |
+| `index.ts` | Application Express, routes, auth, erreurs | `express`, `helmet`, `bcryptjs`, `zod`, `multer` |
+| `db.ts` | Pool PostgreSQL et initialisation du schéma | `pg` |
+| `migrate-sqlite.ts` | Import facultatif d'une ancienne base SQLite en lecture seule | `node:sqlite`, `pg` |
 | `env.ts` | Chargement de `backend/.env` | `dotenv` |
 | `agents.ts` | Orchestration Groq, réparation bornée | `groq-sdk` |
 | `prompts.ts` | Prompts système par action et par langue | — |
@@ -95,8 +95,8 @@ app.listen(port, '127.0.0.1');
 1. valide `email` (max 254, minuscules) et `password` (10 à 128 caractères, 72 octets UTF-8 maximum) ;
 2. vérifie l'unicité de l'e-mail ;
 3. hache le mot de passe avec **bcrypt, coût 12** ;
-4. revérifie l'unicité après le `await` (protection contre deux inscriptions concurrentes) ;
-5. insère l'utilisateur ;
+4. insère avec `ON CONFLICT (email) DO NOTHING RETURNING id` pour éviter la course entre deux inscriptions ;
+5. renvoie `409` si l'e-mail existe déjà ;
 6. crée une session et pose le cookie ;
 7. répond `201` avec `{ id, email }`.
 
@@ -247,14 +247,9 @@ console.error('Request failed:', error instanceof Error ? error.name : 'UnknownE
 
 Aucun contenu de document, corps de fournisseur ou secret n'est journalisé.
 
-## 9. Service des fichiers statiques
+## 9. Frontend statique séparé
 
-Si `frontend/dist` existe, Express :
-
-- sert les assets avec `express.static(dist)` ;
-- renvoie `index.html` pour toute route non-API via `app.get('/{*path}', ...)`.
-
-Cela permet un déploiement mono-processus. En développement, ce dossier n'existe généralement pas et c'est Vite qui sert le frontend.
+Express ne sert pas `frontend/dist` : son service Render n'expose que l'API. Vite sert la SPA et proxyfie `/api` en développement ; Vercel sert les fichiers statiques et réécrit `/api` vers Render en production. Le navigateur garde une seule origine HTTPS pour les cookies de session.
 
 ## 10. Ce que le backend ne fait pas
 

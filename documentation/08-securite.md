@@ -12,13 +12,13 @@ DocAgent est une application multi-utilisateurs qui manipule des documents poten
 - fuite de la clé Groq ou des documents vers un tiers ;
 - exécution de code via un fichier importé.
 
-Le backend écoute uniquement sur `127.0.0.1`. En production, il doit être placé derrière un reverse proxy TLS. L'application ne gère pas elle-même les certificats.
+Le backend écoute sur `127.0.0.1` en local et `0.0.0.0` en production. Le frontend Vercel transmet `/api` à Render sous la même origine HTTPS ; l'application ne gère pas elle-même les certificats.
 
 ```mermaid
 flowchart LR
-  B[Navigateur] -->|HTTPS| P[Reverse proxy TLS]
-  P -->|HTTP local| E[Express 127.0.0.1]
-  E --> DB[(SQLite locale)]
+  B[Navigateur] -->|HTTPS| P[Vercel /api]
+  P -->|HTTPS| E[Express sur Render]
+  E --> DB[(PostgreSQL géré)]
   E -->|API| G[Groq]
   E -->|sous-processus| W[Worker d'import]
 ```
@@ -202,8 +202,8 @@ Ces défenses réduisent le risque, mais **ne garantissent pas** qu'un texte adv
 | Pas de révocation globale | Impossible de déconnecter tous les appareils |
 | Pas de TLS intégré | Dépend du reverse proxy |
 | `trust proxy` non configuré | Limites IP inopérantes derrière un proxy |
-| SQLite non chiffré | Accès au fichier = accès aux documents et hashs |
-| `node:sqlite` expérimental | Risque de changement d'API Node |
+| Pas de chiffrement applicatif des documents | Protéger les accès, sauvegardes et connexions PostgreSQL |
+| Base PostgreSQL externe | Sa disponibilité et ses sauvegardes dépendent du service hébergé |
 | Limiteurs en mémoire | Non partagés entre instances |
 | Verrou IA en mémoire | Non partagé entre instances |
 | Pas de journal d'audit | Pas de trace des accès ou suppressions |
@@ -219,7 +219,7 @@ Ces défenses réduisent le risque, mais **ne garantissent pas** qu'un texte adv
 Ces recommandations ne sont pas implémentées dans le code actuel :
 
 1. placer l'application derrière un reverse proxy TLS et configurer `trust proxy` avec le nombre exact de sauts ;
-2. ajouter une politique de rétention et une sauvegarde chiffrée de SQLite ;
+2. ajouter une politique de rétention et des sauvegardes chiffrées de PostgreSQL ;
 3. ajouter un jeton CSRF explicite en complément de `SameSite`/`Origin` ;
 4. ajouter vérification d'e-mail, réinitialisation de mot de passe et MFA ;
 5. ajouter un journal d'audit sans contenu de document ;

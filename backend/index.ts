@@ -6,8 +6,9 @@ import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import bcrypt from 'bcryptjs';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import { z, ZodError } from 'zod';
-import { db } from './db.js';
+import { db, initializeDatabase } from './db.js';
 import { MAX_TEXT } from './text.js';
 import { runAgents } from './agents.js';
 import type { Document } from './shared/types.js';
@@ -25,8 +26,9 @@ const limitResponse = (_req: Request, res: Response) => {
   res.status(429).json({ error: 'Trop de requêtes. Patientez avant de réessayer / Too many requests. Please wait before retrying.', code: 'RATE_LIMITED' });
 };
 app.use('/api', rateLimit({ windowMs: 60_000, limit: 120, handler: limitResponse }));
-app.get('/api/health', (_req, res) => {
+app.get('/api/health', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
+  await db.query('SELECT 1');
   res.json({ status: 'ok', groqConfigured: !!process.env.GROQ_API_KEY?.trim() && !!process.env.GROQ_MODEL?.trim() });
 });
 app.use('/api', (req, res, next) => {
@@ -50,56 +52,63 @@ const credentials = z.object({
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const cookieOptions = { httpOnly: true, sameSite: 'strict' as const, secure: process.env.NODE_ENV === 'production', path: '/' };
 
-function startSession(res: Response, userId: string) {
+async function startSession(res: Response, userId: string) {
   const token = randomBytes(32).toString('hex');
-  db.prepare('DELETE FROM sessions WHERE expires < ?').run(Date.now());
-  db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(hashToken(token), userId, Date.now() + 7 * 86400_000);
+  await db.query('DELETE FROM sessions WHERE expires < $1', [Date.now()]);
+  await db.query('INSERT INTO sessions (token, user_id, expires) VALUES ($1, $2, $3)', [hashToken(token), userId, Date.now() + 7 * 86400_000]);
   res.cookie('docagent_session', token, { ...cookieOptions, maxAge: 7 * 86400_000 });
 }
 
 app.post('/api/auth/register', authLimit, async (req, res) => {
   const { email, password } = credentials.parse(req.body);
-  if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) {
+  if ((await db.query('SELECT id FROM users WHERE email = $1', [email])).rowCount) {
     res.status(409).json({ error: 'Inscription impossible avec cette adresse / Registration unavailable.' });
     return;
   }
   const passwordHash = await bcrypt.hash(password, 12);
   const id = randomUUID();
-  // Recheck after hashing, which yields to concurrent requests.
-  if (db.prepare('SELECT id FROM users WHERE email = ?').get(email)) {
+  // Atomic insert: a concurrent registration can complete while hashing the password.
+  const inserted = await db.query(
+    'INSERT INTO users (id, email, password) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id',
+    [id, email, passwordHash],
+  );
+  if (!inserted.rowCount) {
     res.status(409).json({ error: 'Inscription impossible / Registration unavailable.' });
     return;
   }
-  db.prepare('INSERT INTO users VALUES (?, ?, ?)').run(id, email, passwordHash);
-  startSession(res, id);
+  await startSession(res, id);
   res.status(201).json({ id, email });
 });
 const dummyPassword = bcrypt.hashSync(randomBytes(24).toString('hex'), 12);
 app.post('/api/auth/login', authLimit, async (req, res) => {
   const { email, password } = credentials.parse(req.body);
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as { id: string; email: string; password: string } | undefined;
+  const user = (await db.query<{ id: string; email: string; password: string }>(
+    'SELECT id, email, password FROM users WHERE email = $1', [email],
+  )).rows[0];
   const valid = await bcrypt.compare(password, user?.password || dummyPassword);
   if (!user || !valid) {
     res.status(401).json({ error: 'Identifiants incorrects / Invalid credentials.' });
     return;
   }
-  startSession(res, user.id);
+  await startSession(res, user.id);
   res.json({ id: user.id, email: user.email });
 });
 
-app.use('/api', (req, res, next) => {
+app.use('/api', async (req, res, next) => {
   const token = req.cookies.docagent_session;
-  const user = typeof token === 'string' ? db.prepare(`
+  const user = typeof token === 'string' ? (await db.query<{ id: string; email: string }>(`
     SELECT users.id, users.email FROM sessions JOIN users ON users.id = sessions.user_id
-    WHERE sessions.token = ? AND sessions.expires > ?
-  `).get(hashToken(token), Date.now()) : undefined;
+    WHERE sessions.token = $1 AND sessions.expires > $2
+  `, [hashToken(token), Date.now()])).rows[0] : undefined;
   if (!user) { res.status(401).json({ error: 'Connexion requise / Sign in required.' }); return; }
   res.locals.user = user;
   next();
 });
 app.get('/api/auth/me', (_req, res) => { res.json(res.locals.user); });
-app.post('/api/auth/logout', (req, res) => {
-  db.prepare('DELETE FROM sessions WHERE token = ?').run(hashToken(req.cookies.docagent_session));
+app.post('/api/auth/logout', async (req, res) => {
+  if (typeof req.cookies.docagent_session === 'string') {
+    await db.query('DELETE FROM sessions WHERE token = $1', [hashToken(req.cookies.docagent_session)]);
+  }
   res.clearCookie('docagent_session', cookieOptions).json({ ok: true });
 });
 
@@ -110,35 +119,47 @@ const docSchema = z.object({
   content: z.string().max(MAX_TEXT),
   source_format: sourceFormat.nullable().optional(),
 });
-function ownedDocument(id: string, res: Response): Document | undefined {
-  const doc = db.prepare('SELECT id, title, content, version, updated_at, source_format FROM documents WHERE id = ? AND user_id = ?')
-    .get(id, res.locals.user.id) as unknown as Document | undefined;
+async function ownedDocument(id: string, res: Response): Promise<Document | undefined> {
+  const doc = (await db.query<Document>(
+    'SELECT id, title, content, version, updated_at, source_format FROM documents WHERE id = $1 AND user_id = $2',
+    [id, res.locals.user.id],
+  )).rows[0];
   if (!doc) res.status(404).json({ error: 'Document introuvable / Document not found.' });
   return doc;
 }
-function snapshot(doc: Document) {
-  db.prepare('INSERT INTO versions VALUES (?, ?, ?, ?, ?)').run(doc.id, doc.version, doc.title, doc.content, doc.updated_at);
+async function snapshot(client: PoolClient, doc: Document) {
+  await client.query(
+    'INSERT INTO versions (document_id, version, title, content, created_at) VALUES ($1, $2, $3, $4, $5)',
+    [doc.id, doc.version, doc.title, doc.content, doc.updated_at],
+  );
 }
-app.get('/api/documents', (_req, res) => {
-  res.json(db.prepare('SELECT id, title, content, version, updated_at, source_format FROM documents WHERE user_id = ? ORDER BY updated_at DESC').all(res.locals.user.id));
+app.get('/api/documents', async (_req, res) => {
+  res.json((await db.query<Document>(
+    'SELECT id, title, content, version, updated_at, source_format FROM documents WHERE user_id = $1 ORDER BY updated_at DESC',
+    [res.locals.user.id],
+  )).rows);
 });
-app.post('/api/documents', (req, res) => {
+app.post('/api/documents', async (req, res) => {
   const data = docSchema.parse(req.body);
   const doc: Document = {
     id: randomUUID(), title: data.title, content: data.content,
     version: 1, updated_at: new Date().toISOString(), source_format: data.source_format ?? null,
   };
-  db.exec('BEGIN');
+  const client = await db.connect();
   try {
-    db.prepare('INSERT INTO documents (id, user_id, title, content, version, updated_at, source_format) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(doc.id, res.locals.user.id, doc.title, doc.content, doc.version, doc.updated_at, doc.source_format ?? null);
-    snapshot(doc);
-    db.exec('COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    await client.query('BEGIN');
+    await client.query(
+      'INSERT INTO documents (id, user_id, title, content, version, updated_at, source_format) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [doc.id, res.locals.user.id, doc.title, doc.content, doc.version, doc.updated_at, doc.source_format ?? null],
+    );
+    await snapshot(client, doc);
+    await client.query('COMMIT');
+  } catch (error) { await client.query('ROLLBACK'); throw error; }
+  finally { client.release(); }
   res.status(201).json(doc);
 });
-app.put('/api/documents/:id', (req, res) => {
-  const doc = ownedDocument(String(req.params.id), res);
+app.put('/api/documents/:id', async (req, res) => {
+  const doc = await ownedDocument(String(req.params.id), res);
   if (!doc) return;
   const data = docSchema.extend({ version: z.number().int().positive() }).parse(req.body);
   if (data.version !== doc.version) {
@@ -146,32 +167,46 @@ app.put('/api/documents/:id', (req, res) => {
     return;
   }
   const updated: Document = { id: doc.id, title: data.title, content: data.content, version: doc.version + 1, updated_at: new Date().toISOString(), source_format: doc.source_format ?? null };
-  db.exec('BEGIN');
+  const client = await db.connect();
   try {
-    db.prepare('UPDATE documents SET title = ?, content = ?, version = ?, updated_at = ? WHERE id = ?')
-      .run(updated.title, updated.content, updated.version, updated.updated_at, updated.id);
-    snapshot(updated);
-    db.exec('COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    await client.query('BEGIN');
+    const changed = await client.query(
+      'UPDATE documents SET title = $1, content = $2, version = $3, updated_at = $4 WHERE id = $5 AND user_id = $6 AND version = $7',
+      [updated.title, updated.content, updated.version, updated.updated_at, updated.id, res.locals.user.id, doc.version],
+    );
+    if (!changed.rowCount) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'Version modifiée ailleurs. Rechargez le document / Version conflict. Reload the document.' });
+      return;
+    }
+    await snapshot(client, updated);
+    await client.query('COMMIT');
+  } catch (error) { await client.query('ROLLBACK'); throw error; }
+  finally { client.release(); }
   res.json(updated);
 });
-app.delete('/api/documents/:id', (req, res) => {
-  const doc = ownedDocument(String(req.params.id), res);
+app.delete('/api/documents/:id', async (req, res) => {
+  const doc = await ownedDocument(String(req.params.id), res);
   if (!doc) return;
-  db.prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+  await db.query('DELETE FROM documents WHERE id = $1 AND user_id = $2', [doc.id, res.locals.user.id]);
   res.json({ ok: true });
 });
-app.get('/api/documents/:id/versions', (req, res) => {
-  const doc = ownedDocument(String(req.params.id), res);
+app.get('/api/documents/:id/versions', async (req, res) => {
+  const doc = await ownedDocument(String(req.params.id), res);
   if (!doc) return;
-  res.json(db.prepare('SELECT version, title, content, created_at FROM versions WHERE document_id = ? ORDER BY version DESC').all(doc.id));
+  res.json((await db.query(
+    'SELECT version, title, content, created_at FROM versions WHERE document_id = $1 ORDER BY version DESC', [doc.id],
+  )).rows);
 });
-app.get('/api/documents/:id/runs', (req, res) => {
-  const doc = ownedDocument(String(req.params.id), res);
+app.get('/api/documents/:id/runs', async (req, res) => {
+  const doc = await ownedDocument(String(req.params.id), res);
   if (!doc) return;
-  const rows = db.prepare('SELECT id, action, document_version, result, created_at FROM runs WHERE document_id = ? ORDER BY created_at DESC LIMIT 20').all(doc.id);
+  const rows = (await db.query<{ id: string; action: string; document_version: number; result: string; created_at: string }>(
+    'SELECT id, action, document_version, result, created_at FROM runs WHERE document_id = $1 ORDER BY created_at DESC LIMIT 20',
+    [doc.id],
+  )).rows;
   res.json(rows.map(row => {
-    const { userRequest, ...result } = JSON.parse(row.result as string);
+    const { userRequest, ...result } = JSON.parse(row.result);
     return { ...row, result, request: userRequest || '' };
   }));
 });
@@ -179,7 +214,7 @@ app.get('/api/documents/:id/runs', (req, res) => {
 const aiLimit = rateLimit({ windowMs: 60_000, limit: 6, keyGenerator: (_req, res) => res.locals.user.id, handler: limitResponse });
 const running = new Set<string>();
 app.post('/api/documents/:id/run', aiLimit, async (req, res) => {
-  const doc = ownedDocument(String(req.params.id), res);
+  const doc = await ownedDocument(String(req.params.id), res);
   if (!doc) return;
   const data = z.object({
     action: z.enum(['analyze', 'correct', 'verify', 'structure', 'simplify', 'summarize', 'chat']),
@@ -194,21 +229,26 @@ app.post('/api/documents/:id/run', aiLimit, async (req, res) => {
   if (running.has(userId)) { res.status(429).json({ error: 'Une analyse est déjà en cours / Analysis already running.' }); return; }
   running.add(userId);
   try {
-    const context = data.action === 'chat' ? db.prepare(`
-      SELECT result FROM runs WHERE document_id = ? AND action = 'chat' AND document_version = ?
+    const context = data.action === 'chat' ? (await db.query<{ result: string }>(`
+      SELECT result FROM runs WHERE document_id = $1 AND action = 'chat' AND document_version = $2
       ORDER BY created_at DESC LIMIT 4
-    `).all(doc.id, doc.version).reverse().map(row => {
-      const prior = JSON.parse(row.result as string) as { userRequest?: string; summary: string };
+    `, [doc.id, doc.version])).rows.reverse().map(row => {
+      const prior = JSON.parse(row.result) as { userRequest?: string; summary: string };
       return { request: (prior.userRequest || '').slice(0, 2000), answer: prior.summary.slice(0, 3000) };
     }) : [];
     const result = await runAgents(data.action, doc.content, data.language, data.request, data.selection, undefined, context);
-    const latest = db.prepare('SELECT version FROM documents WHERE id = ? AND user_id = ?').get(doc.id, userId);
+    const latest = (await db.query<{ version: number }>(
+      'SELECT version FROM documents WHERE id = $1 AND user_id = $2', [doc.id, userId],
+    )).rows[0];
     if (!latest || latest.version !== doc.version) {
       res.status(409).json({ error: 'Document modifié pendant l’analyse. Relancez / Document changed. Run again.' });
       return;
     }
     const run = { id: randomUUID(), action: data.action, document_version: doc.version, result, request: data.request, created_at: new Date().toISOString() };
-    db.prepare('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?)').run(run.id, doc.id, run.action, run.document_version, JSON.stringify({ ...result, userRequest: data.request }), run.created_at);
+    await db.query(
+      'INSERT INTO runs (id, document_id, action, document_version, result, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      [run.id, doc.id, run.action, run.document_version, JSON.stringify({ ...result, userRequest: data.request }), run.created_at],
+    );
     res.json(run);
   } finally { running.delete(userId); }
 });
@@ -272,4 +312,10 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 
 const port = Number(process.env.PORT || 3001);
 const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
-app.listen(port, host, () => { console.log(`DocAgent backend: http://${host}:${port}`); });
+initializeDatabase().then(() => {
+  app.listen(port, host, () => { console.log(`DocAgent backend: http://${host}:${port}`); });
+}).catch(error => {
+  console.error('PostgreSQL initialization failed:', error instanceof Error ? error.name : 'UnknownError');
+  process.exitCode = 1;
+  void db.end();
+});

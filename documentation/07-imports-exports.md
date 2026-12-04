@@ -13,7 +13,7 @@ La philosophie est volontairement conservatrice :
 
 ## 2. Extensions prises en charge
 
-Définies dans `shared/formats.ts` :
+Définies dans `backend/shared/formats.ts` (copie vérifiée dans `frontend/src/shared/formats.ts`) :
 
 ```ts
 export const importExtensions = [
@@ -257,7 +257,7 @@ Il inclut donc les modifications non enregistrées. Les exports Markdown/JSON d'
 
 ## 12. Fichiers sources
 
-- [`../shared/formats.ts`](../shared/formats.ts)
+- [`../backend/shared/formats.ts`](../backend/shared/formats.ts)
 - [`../backend/extract.ts`](../backend/extract.ts)
 - [`../backend/imports.ts`](../backend/imports.ts)
 - [`../backend/import-worker.ts`](../backend/import-worker.ts)

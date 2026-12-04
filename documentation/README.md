@@ -12,7 +12,7 @@ Le parcours central est le suivant :
 
 **saisir ou importer → analyser → proposer → valider → exporter**
 
-Le projet est le rendu du défi « DocAgent » de la Nuit de l'Info, dont l'énoncé est conservé dans [`../defi.md`](../defi.md). Le plan de cadrage historique est disponible dans [`../PLAN.md`](../PLAN.md). Certaines de ses hypothèses ont évolué ; les écarts sont signalés dans la présente documentation.
+Le projet est le rendu du défi « DocAgent » de la Nuit de l'Info. L'énoncé et le plan de cadrage historiques ne sont pas présents dans cet état du dépôt ; certaines hypothèses du plan ont évolué et les écarts sont signalés ici.
 
 ## 2. Ce que fait réellement l'application
 
@@ -41,10 +41,10 @@ L'application gère également :
 | Domaine | Technologie | Usage |
 | --- | --- | --- |
 | Langage | TypeScript `^5.8` | Frontend, backend et code partagé |
-| Runtime | Node.js `>=22.13` | Serveur, SQLite natif, sous-processus d'import |
+| Runtime | Node.js `>=22.13` | Serveur et sous-processus d'import |
 | Frontend | React `^19.1`, Vite `^6.3` | SPA, bundling, proxy de développement |
 | Backend | Express `^5.1` | API REST, middlewares, fichiers statiques |
-| Base de données | `node:sqlite` | Persistance locale, mode WAL |
+| Base de données | PostgreSQL (`pg`) | Persistance indépendante du service Node |
 | IA | `groq-sdk` `^0.26` | Appels au fournisseur Groq |
 | Validation | Zod `^4.6.7` | Contrats HTTP et résultats IA |
 | Sécurité | `helmet`, `express-rate-limit`, `bcryptjs` | En-têtes, limitation de débit, mots de passe |
@@ -59,20 +59,20 @@ Versions déclarées dans les `package.json` ; les versions installées peuvent 
 flowchart LR
   U[Navigateur] -->|HTTP same-origin| F[SPA React + Vite]
   F -->|/api JSON et cookie| B[API Express]
-  B --> DB[(SQLite)]
+  B --> DB[(PostgreSQL)]
   B --> G[API Groq]
   B -->|sous-processus borné| W[Extraction des imports]
-  F -.-> S[shared/]
-  B -.-> S
+  F -.-> S[frontend/src/shared/]
+  B -.-> T[backend/shared/]
 ```
 
 Le dépôt est un **monorepo npm workspaces** organisé en trois zones :
 
 - `frontend/` : interface React, client HTTP, traductions, styles, exemples fictifs ;
-- `backend/` : API Express, accès SQLite, orchestration IA, imports/exports, tests ;
-- `shared/` : types, formats et utilitaires utilisés par les deux côtés.
+- `backend/` : API Express, accès PostgreSQL, orchestration IA, imports/exports, tests ;
+- `frontend/src/shared/` et `backend/shared/` : copies vérifiées des contrats, pour déployer les deux applications séparément.
 
-Le frontend et le backend ne partagent pas de processus : ils communiquent exclusivement par HTTP. En développement, Vite transmet `/api` au backend. En production, Express sert lui-même le build statique du frontend et l'API sur la même origine ; aucun proxy applicatif distinct n'est nécessaire.
+Le frontend et le backend ne partagent pas de processus : ils communiquent par HTTP. En développement, Vite transmet `/api` au backend. En production, l'hébergeur du frontend doit transmettre `/api` au backend **sous la même origine HTTPS**.
 
 ## 5. Parcours de lecture recommandé
 
@@ -89,7 +89,7 @@ Le frontend et le backend ne partagent pas de processus : ils communiquent exclu
 1. [01-architecture.md](01-architecture.md) — architecture logicielle, organisation du monorepo, flux d'une requête.
 2. [02-backend.md](02-backend.md) — modules Express, middlewares, routes, auth, erreurs et accès base.
 3. [03-frontend.md](03-frontend.md) — composant React, état, client API, i18n, RTL, accessibilité.
-4. [04-base-de-donnees.md](04-base-de-donnees.md) — schéma SQLite, relations, transactions, versionnement.
+4. [04-base-de-donnees.md](04-base-de-donnees.md) — schéma PostgreSQL, relations, transactions, migration SQLite.
 5. [05-api.md](05-api.md) — référence complète des routes, corps, réponses, statuts et codes d'erreur.
 6. [06-pipeline-ia.md](06-pipeline-ia.md) — prompts, contrats JSON, validation, grounding, réparation.
 7. [07-imports-exports.md](07-imports-exports.md) — formats, parseurs, limites et génération des fichiers.
@@ -100,18 +100,16 @@ Le frontend et le backend ne partagent pas de processus : ils communiquent exclu
 Documents existants à ne pas confondre avec cette documentation :
 
 - [`../README.md`](../README.md) — présentation générale et guide d'utilisation ;
-- [`../PLAN.md`](../PLAN.md) — plan de réalisation initial ;
-- [`../defi.md`](../defi.md) — énoncé du défi ;
-- [`../docs/CONFORMITE_DEFI.md`](../docs/CONFORMITE_DEFI.md) — correspondance avec l'énoncé ;
-- [`../docs/VERIFICATION_SITE.md`](../docs/VERIFICATION_SITE.md) — rapport de vérification ;
-- [`../docs/GROQ_TESTS.md`](../docs/GROQ_TESTS.md) — résultats des appels Groq réels.
+
+Les éventuels rapports produits par `npm run test:groq` sont écrits dans `docs/` (dossier absent du dépôt actuel).
 
 ## 7. Démarrage rapide
 
 ### Prérequis
 
-- Node.js **22.13 ou supérieur** (nécessaire pour `node:sqlite` et les API utilisées) ;
+- Node.js **22.13 ou supérieur** ;
 - npm ;
+- PostgreSQL (Docker et `backend/compose.yaml` en local) ;
 - une clé Groq et un identifiant de modèle **uniquement pour les actions IA** ;
 - Google Chrome installé **uniquement pour les tests e2e** (`channel: "chrome"`).
 
@@ -120,7 +118,8 @@ Documents existants à ne pas confondre avec cette documentation :
 Depuis la racine du dépôt :
 
 ```bash
-npm install
+npm ci
+docker compose -f backend/compose.yaml up -d --wait
 cp backend/.env.example backend/.env
 ```
 
@@ -131,7 +130,7 @@ GROQ_API_KEY=
 GROQ_MODEL=
 ```
 
-Les autres variables ont des valeurs par défaut utilisables en local : `PORT=3001`, `APP_ORIGIN=http://localhost:5173,http://127.0.0.1:5173`, `DATABASE_PATH=./data/docagent.sqlite`, `NODE_ENV=development`.
+`backend/.env.example` fournit `DATABASE_URL` pour la base Docker locale, `PORT=3001`, `APP_ORIGIN=http://localhost:5173,http://127.0.0.1:5173` et `NODE_ENV=development`. Si vous avez déjà un `.env` SQLite, remplacer `DATABASE_PATH` par `DATABASE_URL`.
 
 ### Lancement en développement
 
@@ -152,7 +151,7 @@ npm run build
 npm start
 ```
 
-`npm run build` vérifie TypeScript et construit `frontend/dist/`. `npm start` lance Express, qui sert ce dossier s'il existe. Définir alors `NODE_ENV=production`, une origine HTTPS exacte dans `APP_ORIGIN` et un reverse proxy TLS.
+`npm run build` vérifie TypeScript et construit `frontend/dist/`. `npm start` lance uniquement l'API Express. En production, configurer `DATABASE_URL` vers une base PostgreSQL gérée, `NODE_ENV=production`, l'origine HTTPS exacte dans `APP_ORIGIN` et le proxy `/api` de même origine devant les deux applications.
 
 ## 8. Points à connaître avant de contribuer
 
@@ -160,19 +159,19 @@ npm start
 - **Design fixe** : l'interface utilise le design n° 4. Il n'existe plus de sélecteur de thème ni de commande `/n` dans le code actuel.
 - **`simplify`** : l'action existe côté backend et dans les prompts, mais l'interface ne l'expose pas comme bouton. La simplification se demande via la consigne de « Améliorer » ou via la conversation.
 - **Export JSON** : il est généré dans le navigateur, pas par `POST /api/export`. Les 16 autres formats passent par le backend.
-- **SQLite expérimental** : `node:sqlite` affiche un avertissement `ExperimentalWarning` au démarrage. C'est attendu avec les versions de Node utilisées.
-- **Pas de Docker, CI, ESLint ni Prettier** dans le dépôt actuel.
+- **PostgreSQL requis** : le backend ne démarre pas sans `DATABASE_URL` et une base accessible. SQLite sert uniquement à l'outil de migration des anciennes données.
+- **Docker Compose local** : `backend/compose.yaml` lance PostgreSQL pour le développement et les tests.
 - **Pas de RAG, pas d'OCR, pas de recherche externe** : la vérification porte sur la cohérence interne du document.
 - **Validation humaine** : aucune suggestion IA n'est appliquée automatiquement.
 
-## 9. État de vérification au 4 décembre 2026
+## 9. État de vérification après migration PostgreSQL
 
 | Vérification | Résultat |
 | --- | --- |
-| `npm test` | 33 tests backend + 7 tests frontend réussis |
-| `tsc --noEmit` (backend et frontend) | Réussi |
-| `npm run build` | Documenté et vérifié lors des campagnes précédentes ; non rejoué ici pour ne pas créer d'artefacts |
-| `npm run test:e2e` | Non rejoué dans cet environnement : Chrome absent et `node_modules` antérieur à l'ajout des polices `@fontsource`. Le rapport [`../docs/VERIFICATION_SITE.md`](../docs/VERIFICATION_SITE.md) atteste 10 scénarios réussis lors de la campagne du 3 décembre 2026 |
-| `npm run test:groq` | Non rejoué : consomme un quota réel et nécessite une clé. Résultats dans [`../docs/GROQ_TESTS.md`](../docs/GROQ_TESTS.md) |
+| `npm test` | 34 tests backend + 7 tests frontend réussis sur PostgreSQL réel |
+| `npm run build` | Vérification TypeScript et compilation frontend réussies |
+| `npm run test:e2e` | 10 scénarios Chrome réussis avec PostgreSQL réel et IA simulée |
+| Migration SQLite → PostgreSQL | Import et refus d'une seconde migration vérifiés |
+| `npm run test:groq` | Non rejoué : consomme un quota réel et nécessite une clé |
 
 Les tests déterministes ne prouvent pas la qualité sémantique d'un modèle distant. Les appels Groq réels restent à relire humainement.

@@ -1,0 +1,20 @@
+# PostgreSQL local pour le développement et les tests ; aucune clé de production ici.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: docagent
+      POSTGRES_PASSWORD: docagent_dev_only
+      POSTGRES_DB: docagent
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docagent -d docagent"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+volumes:
+  postgres_data:

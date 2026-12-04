@@ -173,7 +173,7 @@ Points importants :
 
 - les **remplacements éditoriaux** conservent la langue du document, sauf demande explicite de traduction ;
 - les **rapports** (analyse, structure, synthèse) sont rédigés dans la langue d'interface ;
-- `reportLabels` dans `shared/reports.ts` fournit les titres de sections localisés ;
+- `reportLabels` dans `frontend/src/shared/reports.ts` fournit les titres de sections localisés ;
 - la mise en page RTL est gérée par `dir` et des classes CSS dédiées (`flip-rtl`).
 
 ## 7. Design et RTL
@@ -295,7 +295,7 @@ export interface DocAgentProps {
 
 Contraintes d'intégration :
 
-- conserver `frontend/src/`, `shared/` et `frontend/examples/` ;
+- conserver `frontend/src/` (dont `frontend/src/shared/`) et `frontend/examples/` ;
 - les imports `?raw` des exemples nécessitent Vite ;
 - `style.css` contient des règles globales : prévoir une isolation si le projet hôte a déjà son design ;
 - le backend doit être proxyfié sur la **même origine** ;

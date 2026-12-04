@@ -14,8 +14,8 @@ Ces contraintes expliquent presque tous les choix :
 
 | Contrainte | Conséquence sur la technique |
 | --- | --- |
-| **Temps limité** (prototype de défi) | Peu de dépendances, pas d'infrastructure à installer, code direct |
-| **Démarrage facile** pour un relecteur | Zéro Docker, zéro serveur de base externe, `npm install` puis `npm run dev` |
+| **Temps limité** (prototype de défi) | Peu de couches applicatives, code direct |
+| **Déploiement séparé** | PostgreSQL externe durable, Docker Compose pour le développement local |
 | **Documents potentiellement sensibles** | Isolation par utilisateur, sessions sûres, imports isolés |
 | **L'IA peut se tromper ou être manipulée** | Sorties validées, citations vérifiées, rien d'appliqué sans accord humain |
 | **Trois langues dont l'arabe (RTL)** | i18n complète, polices adaptées, direction du texte gérée |
@@ -28,7 +28,7 @@ Ces contraintes expliquent presque tous les choix :
 2. **Sécurité par défaut** : valider à chaque frontière, ne jamais faire confiance au document, au modèle ou au fichier importé.
 3. **L'humain décide** : l'IA propose, l'utilisateur dispose.
 4. **Honnêteté sur les limites** : ce que l'application ne fait pas est documenté.
-5. **Reproductibilité** : tout doit tourner en local avec Node seul.
+5. **Reproductibilité** : Docker Compose fournit une base PostgreSQL locale pour l'application et les tests.
 
 ---
 
@@ -37,14 +37,14 @@ Ces contraintes expliquent presque tous les choix :
 | Domaine | Choix | En une phrase |
 | --- | --- | --- |
 | Langage | **TypeScript** (`strict`) | Un seul langage typé pour tout le projet |
-| Runtime | **Node.js ≥ 22.13** | Fournit `node:sqlite` sans dépendance native |
+| Runtime | **Node.js ≥ 22.13** | Exécute le backend et les outils TypeScript |
 | Exécution | **tsx** | Lance du TypeScript sans étape de compilation |
-| Organisation | **Monorepo npm workspaces** | Un dépôt, un lockfile, deux applications |
-| Code commun | **`shared/`** (hors workspace) | Types et formats partagés par imports relatifs |
+| Organisation | **Monorepo npm workspaces** | Un dépôt et deux applications déployables indépendamment |
+| Code commun | **Deux copies de `shared/`** | Contrats identiques contrôlés par `check:shared` |
 | Frontend | **React 19 + Vite 6** | SPA rapide à développer et à builder |
 | Style | **CSS natif** + `@fontsource` | Aucun framework, aucune requête vers un CDN |
 | Backend | **Express 5** | API REST simple et très répandue |
-| Base de données | **SQLite via `node:sqlite`** | Persistance sans serveur, sans ORM |
+| Base de données | **PostgreSQL via `pg`** | Persistance externe au service Node, sans ORM |
 | Validation | **Zod 4** | Un seul outil pour les requêtes HTTP et les sorties IA |
 | IA | **Groq (`groq-sdk`)** | Inférence rapide, mode JSON structuré |
 | Authentification | **Cookie de session + bcrypt** | Sessions révocables, côté serveur |
@@ -59,19 +59,19 @@ Ces contraintes expliquent presque tous les choix :
 
 ### 3.1 TypeScript (mode `strict`)
 
-- **Quoi** : frontend, backend et `shared/` sont écrits en TypeScript.
+- **Quoi** : frontend, backend et leurs contrats `shared/` sont écrits en TypeScript.
 - **Pourquoi** :
   - un **seul langage** pour toute la pile réduit la charge mentale ;
-  - les **types partagés** (`shared/types.ts`) garantissent que le client et le serveur parlent le même contrat ;
+  - les **types partagés** (`backend/shared/types.ts` et `frontend/src/shared/types.ts`) sont vérifiés par `npm run check:shared` ;
   - `strict: true` détecte tôt les `null`, les `undefined` et les erreurs de forme sur des objets JSON complexes (résultats IA).
 - **Écarté** : JavaScript pur (trop de risques d'erreurs silencieuses sur les contrats IA).
 - **Compromis** : une vérification de types à lancer (`tsc --noEmit`), mais aucune compilation vers JS n'est nécessaire.
 
 ### 3.2 Node.js ≥ 22.13
 
-- **Pourquoi cette version minimale** : c'est elle qui permet d'utiliser **`node:sqlite`** sans module natif à compiler.
-- **Avantage** : pas de `node-gyp`, pas de problème de compilation selon l'OS.
-- **Compromis** : `node:sqlite` est **expérimental** (un `ExperimentalWarning` s'affiche au démarrage) et l'API pourrait évoluer.
+- **Pourquoi cette version minimale** : elle est déclarée par les deux applications et prend en charge leur exécution et leurs outils TypeScript.
+- **Avantage** : `pg` est un pilote JavaScript ; pas de module natif à compiler pour la base.
+- **Usage ponctuel** : `node:sqlite` ne sert qu'à lire une ancienne base lors d'une migration facultative.
 
 ### 3.3 `tsx`
 
@@ -81,14 +81,14 @@ Ces contraintes expliquent presque tous les choix :
 
 ### 3.4 Monorepo npm workspaces
 
-- **Quoi** : deux workspaces, `frontend` et `backend`, un seul `package-lock.json`.
-- **Pourquoi** : un seul `npm install`, des versions cohérentes, un dépôt facile à relire.
+- **Quoi** : deux workspaces, `frontend` et `backend`, avec un verrouillage racine et un lockfile autonome pour chaque application.
+- **Pourquoi** : `npm ci` à la racine pour le développement ; `npm ci` dans chaque application pour un déploiement indépendant.
 - **Écarté** : deux dépôts séparés (synchronisation des types pénible) ; Nx/Turborepo (surdimensionné).
 
-### 3.5 Dossier `shared/` hors workspace
+### 3.5 Contrats partagés copiés dans chaque application
 
-- **Quoi** : types, listes de formats, limites et génération Markdown des rapports, importés par chemins relatifs.
-- **Pourquoi** : évite de publier ou de lier un paquet interne ; une seule source de vérité pour les contrats.
+- **Quoi** : types, listes de formats, limites et génération Markdown des rapports dans `backend/shared/` et `frontend/src/shared/`.
+- **Pourquoi** : chaque service s'installe seul ; le test `check:shared` empêche les copies de diverger.
 - **Contrainte** : le code doit rester neutre (ni API Node, ni API DOM), car il est utilisé des deux côtés.
 
 ---
@@ -108,7 +108,7 @@ Ces contraintes expliquent presque tous les choix :
 
 - **Pourquoi** : démarrage et rechargement très rapides, configuration minimale, **proxy de développement** pour `/api`.
 - **Détail utile** : si le backend est arrêté, le proxy renvoie un JSON `503 BACKEND_UNREACHABLE` que l'interface sait afficher clairement.
-- **Sécurité** : `vite.config.ts` ne lit que `PORT` depuis `backend/.env`, donc **aucune valeur Groq n'entre dans le bundle**.
+- **Sécurité** : `vite.config.ts` ne lit que `DOCAGENT_BACKEND_URL` pour le proxy local, donc **aucune valeur Groq n'entre dans le bundle**.
 
 ### 4.3 Ce qui n'est volontairement pas utilisé
 
@@ -120,7 +120,7 @@ Ces contraintes expliquent presque tous les choix :
 | **Bibliothèque de composants** | Éviter le poids et les styles imposés | Plus de code d'interface à écrire |
 | **Bibliothèque de diff** | Comparaison avant/après avec `del`/`ins` suffisante | Pas de diff avancé |
 
-> Écart à noter : `PLAN.md` prévoyait Tailwind et une bibliothèque de diff. L'implémentation réelle a **abandonné** ces deux choix.
+> Écart avec le plan de cadrage historique (absent de cet état du dépôt) : Tailwind et une bibliothèque de diff étaient envisagés, puis **abandonnés**.
 
 ### 4.4 CSS natif et polices `@fontsource`
 
@@ -147,7 +147,7 @@ Ces contraintes expliquent presque tous les choix :
 
 ### 5.2 Ordre des middlewares (choix réfléchi)
 
-`helmet` → JSON (1 Mo) → cookies → rate limit global → `/api/health` public → no-store + contrôle d'origine → limite d'auth → **session** → routes métier → 404 → statique → gestionnaire d'erreurs.
+`helmet` → JSON (1 Mo) → cookies → rate limit global → `/api/health` public → no-store + contrôle d'origine → limite d'auth → **session** → routes métier → 404 → gestionnaire d'erreurs.
 
 Pourquoi cet ordre :
 
@@ -159,46 +159,40 @@ Pourquoi cet ordre :
 ### 5.3 Même origine, pas de CORS
 
 - **Pourquoi** : réduit la surface d'attaque. Sans CORS, un site tiers ne peut pas lire les réponses de l'API.
-- **Comment** : proxy Vite en développement, Express qui sert `frontend/dist` en production.
+- **Comment** : proxy Vite en développement, réécriture Vercel `/api` vers Render en production.
 
-### 5.4 Écoute sur `127.0.0.1`
+### 5.4 Écoute réseau
 
-- **Pourquoi** : le backend n'est pas exposé directement ; en production, un **reverse proxy TLS** se place devant lui.
+- **Comment** : `127.0.0.1` en local, `0.0.0.0` sur Render en production ; Vercel contacte son URL HTTPS publique.
 
 ---
 
 ## 6. Base de données
 
-### 6.1 SQLite via `node:sqlite`
+### 6.1 PostgreSQL via `pg`
 
-- **Pourquoi** :
-  - **aucun serveur** à installer ou à configurer ;
-  - un seul fichier (`backend/data/docagent.sqlite`), facile à réinitialiser ou à sauvegarder ;
-  - parfaitement adapté à un prototype mono-processus ;
-  - requêtes **préparées**, donc protection contre l'injection SQL.
-- **Écarté** : PostgreSQL/MySQL (infrastructure inutile ici) ; MongoDB (les données sont relationnelles : utilisateurs → documents → versions/résultats).
-- **Compromis** :
-  - API **synchrone** : chaque requête bloque la boucle d'événements ;
-  - base **non chiffrée** ;
-  - **mono-processus uniquement** (verrous en mémoire, écriture sur un seul fichier).
+- **Pourquoi** : base durable indépendante du service backend Render, adaptée aux relations utilisateurs → documents → versions/résultats.
+- **Comment** : pool asynchrone `pg`, requêtes paramétrées et `DATABASE_URL` obligatoire ; le backend vérifie la connexion au démarrage.
+- **Compromis** : PostgreSQL est un service externe à configurer et à sauvegarder ; le développement utilise `backend/compose.yaml`.
+- **Anciennes données** : `node:sqlite` intervient uniquement dans `backend/migrate-sqlite.ts` pour importer une ancienne base en lecture seule vers une base PostgreSQL vide.
 
-### 6.2 Pas d'ORM, pas de migrations
+### 6.2 Pas d'ORM, pas de migrations de schéma versionnées
 
 - **Pourquoi** : cinq tables seulement ; le SQL brut reste lisible et sans magie.
-- **Migration** : un `CREATE TABLE IF NOT EXISTS`, plus un contrôle additif pour `source_format`.
+- **Schéma** : `CREATE TABLE IF NOT EXISTS`, plus `ADD COLUMN IF NOT EXISTS` pour `source_format`.
 - **Dette** : pas de table de migrations ni de rollback. À corriger si le schéma évolue.
 
-### 6.3 Mode WAL et clés étrangères
+### 6.3 Transactions et clés étrangères
 
-- `PRAGMA journal_mode = WAL` : meilleure concurrence lecture/écriture.
-- `PRAGMA foreign_keys = ON` : indispensable car SQLite **ne l'active pas par défaut**. Il rend possibles les **suppressions en cascade** (supprimer un document supprime ses versions et ses résultats IA).
+- `BEGIN` / `COMMIT` / `ROLLBACK` garantissent qu'un document et son snapshot sont écrits ensemble.
+- Les contraintes `REFERENCES ... ON DELETE CASCADE` suppriment les versions et résultats IA associés à un document supprimé.
 
 ### 6.4 Versionnement optimiste
 
 - **Principe** : le client envoie la version qu'il a chargée ; si elle diffère, le serveur répond `409`.
 - **Pourquoi** : évite d'écraser silencieusement des modifications (deux onglets, deux sessions) sans verrouillage lourd.
 - **Restauration** : elle **ajoute** une nouvelle version au lieu de réécrire l'historique. L'audit reste intact.
-- **Limite** : pas de `WHERE version = ?` atomique, donc inadapté à plusieurs processus.
+- **Concurrence** : `UPDATE ... WHERE version = $7` est atomique ; une seconde sauvegarde de la même version reçoit `409`.
 
 ### 6.5 Index absents
 
@@ -395,13 +389,13 @@ Chaque import tourne dans un processus Node séparé :
 
 | Niveau | Outil | Ce que cela prouve | Ce que cela ne prouve pas |
 | --- | --- | --- | --- |
-| Unitaire / intégration | `node:test` via `tsx` (33 backend + 7 frontend) | Contrats, parseurs, API, versions | La qualité sémantique du modèle |
+| Unitaire / intégration | `node:test` via `tsx` (34 backend + 7 frontend) | Contrats, parseurs, API PostgreSQL, versions | La qualité sémantique du modèle |
 | Navigateur | **Playwright** (10 scénarios) | Parcours complet avec IA simulée | Le comportement d'un vrai modèle |
 | Réseau réel | `test:groq` (11 scénarios) | Un vrai modèle respecte les contrats | La justesse : lecture humaine nécessaire |
 
 **Pourquoi `node:test`** : natif, zéro dépendance. **Pourquoi un faux fournisseur Groq local** : tests rapides, gratuits, reproductibles, sans consommer de quota.
 
-**Choix de design des tests** : la base SQLite est temporaire, `backend/.env` n'est jamais touché, et les tests Groq réels sont séparés car ils coûtent du quota et écrivent dans `docs/`.
+**Choix de design des tests** : chaque suite HTTP/navigateur utilise une base PostgreSQL temporaire indépendante ; `backend/.env` n'est jamais modifié. Les tests Groq réels sont séparés car ils consomment du quota et produisent des rapports dans `docs/`.
 
 ---
 
@@ -411,13 +405,13 @@ Chaque import tourne dans un processus Node séparé :
 | --- | --- | --- |
 | `backend/index.ts` monolithique | Routes + validation + orchestration | Difficile à maintenir en grandissant |
 | `DocAgent.tsx` volumineux | Beaucoup d'états indépendants | Difficile à tester et à faire évoluer |
-| `node:sqlite` expérimental et synchrone | Simple, mais bloquant | Changement d'API, latence sous charge |
+| PostgreSQL externe requis | Stockage durable hors service Node | Dépendance à la disponibilité du service de base |
 | Limiteurs et verrou en mémoire | Une seule instance possible | Pas de passage à l'échelle horizontale |
 | `trust proxy` non configuré | Limites IP inopérantes derrière un proxy | Blocage collectif ou protection inefficace |
 | Pas de MFA, de vérification d'e-mail, de reset de mot de passe | Compte minimal | Faiblesse en cas de vol de mot de passe |
 | Pas de rotation de session | Token valable 7 jours | Un token volé reste utilisable |
 | `GET /api/documents` renvoie tout le contenu | Simple | Coûteux avec beaucoup de documents |
-| Pas de CI, lint, Docker | Hors périmètre | Qualité dépendant de la discipline |
+| Pas de CI ni lint | Docker Compose sert seulement à PostgreSQL local | Qualité dépendant de la discipline |
 | Pas de tests de composants React | Couverture par E2E | Régressions fines possibles |
 
 ---
@@ -429,7 +423,7 @@ Chaque import tourne dans un processus Node séparé :
 3. Vérification d'e-mail, **réinitialisation de mot de passe**, **MFA**.
 4. **Rotation** et **révocation globale** des sessions.
 5. Imports dans un **conteneur ou sandbox OS**, éventuellement avec antivirus.
-6. Migration vers une base serveur (PostgreSQL) + **migrations versionnées** + **index**.
+6. Ajouter des **migrations de schéma versionnées** et des **index** à PostgreSQL.
 7. **Limiteurs et verrou partagés** (par exemple Redis) pour plusieurs instances.
 8. **Découper** `index.ts` (routes, services, accès données) et `DocAgent.tsx`.
 9. **Politique de rétention**, sauvegarde chiffrée, journal d'audit sans contenu de document.
@@ -439,8 +433,8 @@ Chaque import tourne dans un processus Node séparé :
 
 ## 13. Questions probables en soutenance (et réponses courtes)
 
-**Pourquoi SQLite et pas PostgreSQL ?**
-Pour un prototype local : zéro installation, un fichier, requêtes préparées. On reconnaît que la production demanderait PostgreSQL.
+**Pourquoi PostgreSQL plutôt que SQLite ?**
+Le frontend et le backend sont déployés séparément ; Render peut redéployer le service Node sans conserver son disque. PostgreSQL géré conserve les comptes et documents indépendamment, sous réserve de sauvegardes adaptées. SQLite n'est utilisé que pour importer les anciennes données.
 
 **Pourquoi un cookie de session et pas un JWT ?**
 Pour pouvoir révoquer une session côté serveur et empêcher le JavaScript de lire le token (`HttpOnly`).
@@ -458,7 +452,7 @@ Design unique et figé, état centralisé dans un composant : ajouter ces couche
 Limites de taille décompressée réelle (20 Mo), de nombre d'entrées (2 000), de profondeur, plus un sous-processus limité à 192 Mo et 15 s.
 
 **Quelle est la plus grande faiblesse du projet ?**
-Le code monolithique (`index.ts`, `DocAgent.tsx`) et l'architecture mono-instance (verrous et limiteurs en mémoire, SQLite synchrone).
+Le code monolithique (`index.ts`, `DocAgent.tsx`) et les verrous et limiteurs en mémoire non partagés entre plusieurs instances.
 
 **Le projet peut-il tourner sans clé Groq ?**
 Oui : comptes, documents, imports, versions et exports fonctionnent. Seules les actions IA renvoient `503 GROQ_CONFIG`.
@@ -467,8 +461,8 @@ Oui : comptes, documents, imports, versions et exports fonctionnent. Seules les 
 
 ## 14. Résumé en cinq lignes
 
-- **Un seul langage** (TypeScript) et **zéro infrastructure externe** : démarrage immédiat.
-- **Stack légère et standard** : React + Vite, Express, SQLite natif.
+- **Un seul langage** (TypeScript), avec PostgreSQL local sous Docker Compose.
+- **Stack légère et standard** : React + Vite, Express, PostgreSQL via `pg`.
 - **L'IA est encadrée, pas crue** : JSON strict, citations vérifiées, validation humaine.
 - **Sécurité en profondeur** : sessions hashées, contrôle d'origine, limites de débit, imports isolés.
 - **Limites documentées honnêtement** : c'est un excellent prototype, pas encore un produit exposé.

@@ -25,7 +25,7 @@ flowchart TB
     MW[Middlewares sécurité / session]
     RT[Routes et orchestration]
     AG[agents.ts]
-    DB[(SQLite)]
+    DB[(PostgreSQL)]
     IMP[imports.ts → sous-processus]
     EXP[export.ts]
   end
@@ -60,7 +60,7 @@ DocAgent/
 │   └── vite.config.ts
 ├── backend/                  # API Express + IA + fichiers
 │   ├── index.ts              # application HTTP complète
-│   ├── db.ts                 # schéma SQLite et connexion
+│   ├── db.ts                 # pool PostgreSQL et schéma
 │   ├── env.ts                # chargement de backend/.env
 │   ├── agents.ts             # orchestration Groq
 │   ├── prompts.ts            # prompts système par action
@@ -76,49 +76,46 @@ DocAgent/
 │   ├── fixtures.ts           # réponses simulées
 │   ├── live-groq.ts          # tests réseau réels
 │   └── *.test.ts
-├── shared/                   # types, formats, rapports, texte
+├── frontend/src/shared/      # contrat local du frontend
+├── backend/shared/           # contrat local du backend
 ├── scripts/e2e-servers.ts    # orchestration des tests navigateur
 ├── e2e/docagent.spec.ts      # scénarios Playwright
-├── docs/                     # rapports existants (ne pas écraser)
 ├── documentation/            # la présente documentation
 ├── package.json              # scripts et workspaces
 ├── playwright.config.ts
-├── README.md
-├── PLAN.md
-└── defi.md
+└── README.md
 ```
 
 ### Workspaces et partage de code
 
-Le `package.json` racine déclare deux workspaces : `frontend` et `backend`. Le dossier `shared/` **n'est pas un workspace** : il est inclus directement dans les compilations TypeScript et importé par chemins relatifs (`../shared/types.js`, `../../shared/types`).
+Le `package.json` racine déclare deux workspaces : `frontend` et `backend`. Chacun possède ses propres copies de `shared/` et son propre `package-lock.json` pour permettre deux déploiements indépendants. `npm run check:shared` vérifie leur identité.
 
 Conséquences :
 
-- un seul `package-lock.json` à la racine ;
-- `npm install` depuis la racine installe les dépendances des deux workspaces ;
-- `shared/` doit rester compatible avec les deux environnements (pas d'API Node ou DOM spécifiques) ;
+- `npm ci` depuis la racine installe les dépendances des deux workspaces ;
+- les contrats partagés restent neutres (pas d'API Node ou DOM spécifiques) ;
 - les imports TypeScript du backend utilisent l'extension `.js`, cohérente avec la compilation ESM et `tsx`.
 
 ## 3. Rôles des trois zones
 
 | Zone | Responsabilités | Ne fait pas |
 | --- | --- | --- |
-| `frontend/` | Affichage, état de l'interface, saisie, sélection, appels HTTP, i18n, export JSON local, presse-papiers, aperçu PDF | Accès direct à SQLite, appels Groq, extraction de fichiers |
+| `frontend/` | Affichage, état de l'interface, saisie, sélection, appels HTTP, i18n, export JSON local, presse-papiers, aperçu PDF | Accès direct à PostgreSQL, appels Groq, extraction de fichiers |
 | `backend/` | Authentification, autorisation par propriétaire, persistance, orchestration IA, imports/exports, limitation de débit | Rendu de l'interface, stockage du cookie côté client |
-| `shared/` | Types du domaine, listes de formats, limites, génération Markdown des rapports, recherche d'occurrence unique | Effets de bord, accès réseau, accès base |
+| `frontend/src/shared/`, `backend/shared/` | Types du domaine, listes de formats, limites, génération Markdown des rapports, recherche d'occurrence unique | Effets de bord, accès réseau, accès base |
 
-Le backend **ne s'exécute jamais dans le navigateur**. Aucune variable Groq n'est injectée dans le bundle : `vite.config.ts` ne lit que `PORT` depuis `backend/.env`, et le commentaire du fichier le précise explicitement.
+Le backend **ne s'exécute jamais dans le navigateur**. Aucune variable Groq n'est injectée dans le bundle : `vite.config.ts` lit uniquement `DOCAGENT_BACKEND_URL` pour son proxy de développement.
 
 ## 4. Couches du backend
 
 | Couche | Fichiers | Rôle |
 | --- | --- | --- |
-| HTTP / routage | `backend/index.ts` | Déclaration des routes, statuts, en-têtes, service statique |
+| HTTP / routage | `backend/index.ts` | Déclaration des routes, statuts et en-têtes |
 | Middlewares | `backend/index.ts` | Helmet, JSON, cookies, rate limiting, contrôle d'origine, session |
 | Validation | `backend/index.ts`, `backend/text.ts` | Schémas Zod des requêtes et des résultats IA |
 | Orchestration métier | `backend/agents.ts`, `backend/extract.ts`, `backend/export.ts` | Pipeline IA, extraction, génération de fichiers |
-| Accès aux données | `backend/db.ts` | SQL brut via `node:sqlite` |
-| Contrats partagés | `shared/types.ts`, `shared/formats.ts`, `shared/reports.ts`, `shared/text.ts` | Types, limites, formatage |
+| Accès aux données | `backend/db.ts` | SQL paramétré et pool `pg` |
+| Contrats partagés | `backend/shared/`, `frontend/src/shared/` | Types, limites, formatage |
 
 Il n'existe pas de séparation physique entre contrôleurs, services et repositories. `backend/index.ts` joue à la fois le rôle de routeur, de contrôleur, de validateur et d'orchestrateur. Les fonctions métier sont néanmoins identifiables dans des modules dédiés.
 
@@ -132,7 +129,7 @@ sequenceDiagram
   participant V as Vite (développement)
   participant E as Express
   participant M as Middlewares
-  participant D as SQLite
+  participant D as PostgreSQL
 
   N->>V: GET /api/documents (cookie)
   V->>E: proxy /api
@@ -141,13 +138,13 @@ sequenceDiagram
   alt session absente
     M-->>N: 401 JSON
   else session valide
-    M->>D: SELECT ... WHERE user_id = ?
+    M->>D: SELECT ... WHERE user_id = $1
     D-->>M: lignes
     M-->>N: 200 JSON
   end
 ```
 
-En production, Express sert le frontend et l'API : le navigateur appelle directement Express, sans proxy Vite.
+En production, Vercel (ou un proxy HTTPS équivalent) sert le frontend et transfère `/api` à Express sur Render sous la même origine.
 
 Ordre réel des middlewares dans `backend/index.ts` :
 
@@ -161,8 +158,7 @@ Ordre réel des middlewares dans `backend/index.ts` :
 8. middleware de session sur `/api` ;
 9. routes authentifiées (documents, IA, import, export) ;
 10. 404 API ;
-11. service statique du frontend si `frontend/dist` existe ;
-12. gestionnaire d'erreurs central.
+11. gestionnaire d'erreurs central.
 
 Le détail est documenté dans [02-backend.md](02-backend.md) et [05-api.md](05-api.md).
 
@@ -170,11 +166,11 @@ Le détail est documenté dans [02-backend.md](02-backend.md) et [05-api.md](05-
 
 - **Transport** : HTTP/JSON en même origine.
 - **Authentification** : cookie `docagent_session`, `HttpOnly`, `SameSite=strict`, `Secure` en production.
-- **Développement** : Vite expose le frontend sur `5173` et transmet `/api` à `http://127.0.0.1:${PORT}`. En cas de backend absent, le proxy renvoie un JSON 503 avec le code `BACKEND_UNREACHABLE`.
-- **Production** : Express sert `frontend/dist` et renvoie `index.html` pour les routes SPA.
+- **Développement** : Vite expose le frontend sur `5173` et transmet `/api` à `DOCAGENT_BACKEND_URL` (défaut `http://127.0.0.1:3001`). En cas de backend absent, le proxy renvoie un JSON 503 avec le code `BACKEND_UNREACHABLE`.
+- **Production** : l'hébergeur statique sert `frontend/dist` ; un proxy `/api` de même origine joint le backend.
 - **Import** : `multipart/form-data`, champ `file`.
 - **Export** : réponse binaire avec `Content-Disposition`, `X-DocAgent-Format` et `X-DocAgent-Converted`.
-- **Pas de CORS** : aucune dépendance `cors` n'est utilisée. L'intégration doit se faire en même origine, via le proxy Vite en développement ou le service statique Express en production.
+- **Pas de CORS** : aucune dépendance `cors` n'est utilisée. L'intégration doit se faire en même origine via Vite en développement ou un reverse proxy en production.
 - **Contrôle d'origine** : toute méthode autre que `GET`, `HEAD` ou `OPTIONS` doit porter un en-tête `Origin` figurant dans `APP_ORIGIN`.
 
 ## 7. Flux de données principal
@@ -218,12 +214,12 @@ L'application tient dans une seule page : écran d'authentification, espace docu
 | Architecture multi-agents encouragée | Cinq fonctions spécialisées + chat, même modèle Groq, prompts distincts |
 | Validation humaine | Suggestions et rapports non appliqués avant acceptation |
 | Intégration dans un projet hôte | Composant React avec prop `apiBase`, backend séparé à proxyfier |
-| Persistance | SQLite local, sans serveur externe |
+| Persistance | PostgreSQL indépendant du service Node |
 | Multi-utilisateurs | Comptes et isolation par `user_id` |
 
 ## 10. Écarts avec `PLAN.md`
 
-`PLAN.md` est un document de cadrage historique. Certaines de ses hypothèses ne décrivent plus l'implémentation actuelle :
+Le plan de cadrage historique `PLAN.md` n'est pas présent dans cet état du dépôt. Les hypothèses de cadrage rappelées ci-dessous ne décrivent plus l'implémentation actuelle :
 
 | `PLAN.md` | Implémentation actuelle |
 | --- | --- |
@@ -233,7 +229,7 @@ L'application tient dans une seule page : écran d'authentification, espace docu
 | Exports limités à TXT, Markdown et JSON | 16 formats serveur + JSON client |
 | Design non précisé | Design n° 4 fixe, sans sélecteur |
 
-Le [`../README.md`](../README.md) actuel est plus proche du code que `PLAN.md`.
+Le [`../README.md`](../README.md) actuel décrit l'implémentation.
 
 ## 11. Points forts
 
@@ -241,7 +237,7 @@ Le [`../README.md`](../README.md) actuel est plus proche du code que `PLAN.md`.
 - Validation Zod systématique aux frontières HTTP et IA.
 - Pipeline IA explicite, avec contrats par action et vérification des citations.
 - Imports isolés dans un sous-processus borné, sans exécution de macros ni de scripts.
-- Transactions SQLite pour les créations et mises à jour de documents.
+- Transactions PostgreSQL pour les créations et mises à jour de documents.
 - Client HTTP qui distingue erreurs réseau, proxy, HTML inattendu, 429 et JSON applicatif.
 - Aucun secret Groq dans le bundle frontend.
 - Tests déterministes couvrant les contrats, les parseurs et les parcours HTTP.
@@ -253,7 +249,7 @@ Le [`../README.md`](../README.md) actuel est plus proche du code que `PLAN.md`.
 - Pas de couche repository ni de migrations versionnées.
 - Pas d'injection de dépendances : les tests injectent parfois une fonction de complétion, mais l'application câble directement Groq.
 - Verrou d'analyse (`running`) et limitations de débit en mémoire : non partagés entre instances.
-- `node:sqlite` est expérimental et synchrone.
+- PostgreSQL nécessite un service externe ; seul l'outil optionnel de migration utilise `node:sqlite`.
 - Pas de Docker, CI, lint ni formatage automatisé dans le dépôt.
 - Aucun mécanisme de reprise ou de file d'attente pour les appels IA longs.
 - Le frontend n'a pas de tests de composants ; les tests navigateur couvrent les parcours.

@@ -1,42 +1,12 @@
-# 04 — Base de données
+# 04 — Base de données PostgreSQL
 
-## 1. Choix technique
+## Configuration
 
-DocAgent utilise **SQLite via `node:sqlite`**, l'API intégrée à Node.js. Il n'y a :
+`backend/db.ts` utilise `pg.Pool` et la variable obligatoire `DATABASE_URL`. Le backend initialise le schéma **avant** d'écouter sur son port ; une base absente ou inaccessible empêche le démarrage. `/api/health` vérifie aussi la connexion.
 
-- ni serveur de base de données externe ;
-- ni ORM ;
-- ni bibliothèque de migration ;
-- ni couche repository.
+En local, `docker compose -f backend/compose.yaml up -d --wait` lance PostgreSQL 17 sur `127.0.0.1:55432`. Copier `backend/.env.example` dans `backend/.env`, puis utiliser son `DATABASE_URL` de développement. Dans Render, créer une base PostgreSQL gérée et configurer sa **chaîne de connexion interne** en secret du service backend. Ne pas mettre cette URL dans le frontend ou dans Git. La durabilité et les sauvegardes dépendent du service PostgreSQL choisi, pas du disque du service Node.
 
-La connexion est ouverte au chargement de `backend/db.ts` :
-
-```ts
-const filename = resolve(
-  import.meta.dirname,
-  process.env.DATABASE_PATH || './data/docagent.sqlite',
-);
-mkdirSync(dirname(filename), { recursive: true });
-export const db = new DatabaseSync(filename);
-```
-
-Le chemin est résolu **depuis le dossier `backend/`**, pas depuis le répertoire courant. Avec la valeur par défaut, le fichier est donc `backend/data/docagent.sqlite`.
-
-`DATABASE_PATH` peut être relatif au dossier `backend/` ou absolu. Le dossier parent est créé automatiquement.
-
-## 2. Configuration
-
-```sql
-PRAGMA foreign_keys = ON;
-PRAGMA journal_mode = WAL;
-```
-
-- **Clés étrangères** : activées explicitement sur la connexion. SQLite ne les active pas par défaut.
-- **WAL** (*Write-Ahead Logging*) : améliore la concurrence lecture/écriture et produit des fichiers annexes `-wal` et `-shm`.
-
-La connexion est **synchrone** (`DatabaseSync`). Les requêtes bloquent la boucle d'événements pendant leur exécution. C'est acceptable pour un prototype local, mais à surveiller si les volumes augmentent.
-
-## 3. Schéma
+## Schéma
 
 ```mermaid
 erDiagram
@@ -44,225 +14,41 @@ erDiagram
   USERS ||--o{ DOCUMENTS : possede
   DOCUMENTS ||--o{ VERSIONS : historise
   DOCUMENTS ||--o{ RUNS : produit
-
-  USERS {
-    TEXT id PK
-    TEXT email UK
-    TEXT password
-  }
-
-  SESSIONS {
-    TEXT token PK
-    TEXT user_id FK
-    INTEGER expires
-  }
-
-  DOCUMENTS {
-    TEXT id PK
-    TEXT user_id FK
-    TEXT title
-    TEXT content
-    INTEGER version
-    TEXT updated_at
-    TEXT source_format
-  }
-
-  VERSIONS {
-    TEXT document_id PK
-    INTEGER version PK
-    TEXT title
-    TEXT content
-    TEXT created_at
-  }
-
-  RUNS {
-    TEXT id PK
-    TEXT document_id FK
-    TEXT action
-    INTEGER document_version
-    TEXT result
-    TEXT created_at
-  }
 ```
 
-### `users`
+| Table | Colonnes essentielles | Relation |
+| --- | --- | --- |
+| `users` | `id` TEXT PK, `email` TEXT UNIQUE, `password` TEXT | Mots de passe hachés avec bcrypt |
+| `sessions` | `token` TEXT PK, `user_id` TEXT FK, `expires` BIGINT | Token haché SHA-256 ; expiration en millisecondes Unix |
+| `documents` | `id` TEXT PK, `user_id` TEXT FK, `title`, `content`, `version` INTEGER, `updated_at` TEXT, `source_format` TEXT nullable | Texte courant et format d'import facultatif |
+| `versions` | `(document_id, version)` PK, `title`, `content`, `created_at` | Snapshot à chaque création ou sauvegarde |
+| `runs` | `id` TEXT PK, `document_id` TEXT FK, `action`, `document_version` INTEGER, `result` TEXT, `created_at` | Résultat IA et demande enregistrés en JSON sérialisé |
 
-| Colonne | Type | Contraintes | Rôle |
-| --- | --- | --- | --- |
-| `id` | `TEXT` | clé primaire | UUID généré par `randomUUID()` |
-| `email` | `TEXT` | `NOT NULL`, `UNIQUE` | Identifiant de connexion, normalisé en minuscules |
-| `password` | `TEXT` | `NOT NULL` | Hash bcrypt (coût 12) |
+Les dates restent des chaînes ISO 8601 pour conserver le contrat HTTP existant. Toutes les clés étrangères utilisent `ON DELETE CASCADE` : supprimer un document supprime ses versions et ses résultats. Les tables sont créées par `CREATE TABLE IF NOT EXISTS` ; `source_format` est ajouté avec `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` pour les anciennes bases PostgreSQL. Il n'y a pas encore de système de migrations de schéma versionnées.
 
-### `sessions`
+## Transactions et concurrence
 
-| Colonne | Type | Contraintes | Rôle |
-| --- | --- | --- | --- |
-| `token` | `TEXT` | clé primaire | Hash SHA-256 du token de cookie |
-| `user_id` | `TEXT` | `NOT NULL`, FK `users(id)` `ON DELETE CASCADE` | Propriétaire de la session |
-| `expires` | `INTEGER` | `NOT NULL` | Date d'expiration en millisecondes epoch |
+La création et la mise à jour d'un document utilisent **une seule connexion du pool** pour `BEGIN`, l'écriture, l'insertion du snapshot et `COMMIT`. Une erreur provoque `ROLLBACK` et la connexion est toujours libérée. La sauvegarde est optimiste : `UPDATE ... WHERE id = $5 AND user_id = $6 AND version = $7`. Si une autre requête a enregistré la même version entre-temps, elle retourne HTTP 409 au lieu d'écraser le travail.
 
-Le token brut n'est jamais stocké. La session dure sept jours. Les sessions expirées sont purgées lors de la création d'une nouvelle session :
+Une restauration reprend une ancienne version dans un nouveau `PUT` ; elle ne supprime pas l'historique. Les résultats IA gardent la version analysée ; l'API renvoie les 20 plus récents. Le chat consulte les quatre échanges les plus récents de la même version. Les sessions expirées sont supprimées lors de la création d'une nouvelle session.
 
-```sql
-DELETE FROM sessions WHERE expires < ?
+Les requêtes utilisent des paramètres `$1`, `$2`, etc. Les clés primaires et la contrainte unique sur `users.email` sont indexées ; des index secondaires sur les listes et l'historique pourront être ajoutés si le volume augmente.
+
+## Transférer les anciennes données SQLite
+
+Le démarrage PostgreSQL ne lit **jamais automatiquement** `backend/data/docagent.sqlite`. Conserver et sauvegarder ce fichier. Pour importer ses comptes, sessions, documents, versions et résultats dans une base PostgreSQL **vide** :
+
+```bash
+cd backend
+npm run migrate:sqlite -- /chemin/absolu/docagent.sqlite
 ```
 
-### `documents`
+Définir `DATABASE_URL` avant la commande. `backend/migrate-sqlite.ts` ouvre SQLite **en lecture seule**, vérifie que la destination est vide, puis importe les cinq tables dans une transaction PostgreSQL. En cas d'échec, la transaction est annulée et la source reste inchangée. Faire une sauvegarde avant toute migration et vérifier les comptes et documents après import ; ne pas lancer l'outil sur une base de production non vide.
 
-| Colonne | Type | Contraintes | Rôle |
-| --- | --- | --- | --- |
-| `id` | `TEXT` | clé primaire | UUID |
-| `user_id` | `TEXT` | `NOT NULL`, FK `users(id)` `ON DELETE CASCADE` | Propriétaire |
-| `title` | `TEXT` | `NOT NULL` | Titre courant (≤ 160 caractères côté API) |
-| `content` | `TEXT` | `NOT NULL` | Texte courant (≤ 40 000 caractères côté API) |
-| `version` | `INTEGER` | `NOT NULL`, défaut `1` | Numéro de version courant |
-| `updated_at` | `TEXT` | `NOT NULL` | Date ISO 8601 de dernière mise à jour |
-| `source_format` | `TEXT` | nullable | Extension d'origine sans point (`pdf`, `docx`, etc.) |
+## Tests et limites
 
-`source_format` a été ajouté après la création initiale du schéma. La migration est additive :
+Les tests HTTP et navigateur créent des bases PostgreSQL temporaires indépendantes avec `backend/test-db.ts` ; ils utilisent `TEST_DATABASE_URL` ou la base Docker locale, **jamais `DATABASE_URL` de l'application**. Ils suppriment leurs bases après exécution.
 
-```ts
-const documentColumns = db.prepare('PRAGMA table_info(documents)').all() as { name: string }[];
-if (!documentColumns.some(column => column.name === 'source_format')) {
-  db.exec('ALTER TABLE documents ADD COLUMN source_format TEXT');
-}
-```
+PostgreSQL supprime la dépendance du service backend à un disque SQLite local, mais ne remplace pas les sauvegardes, le chiffrement applicatif des documents ni un audit de sécurité pour les données sensibles. Les limiteurs de débit et le verrou d'analyse restent en mémoire de chaque instance Node.
 
-Il n'y a **pas de table de migrations**. Le schéma est créé avec `CREATE TABLE IF NOT EXISTS`, puis une vérification manuelle ajoute la colonne si nécessaire. Les évolutions futures devront suivre ce mécanisme ou introduire un vrai versionnement.
-
-### `versions`
-
-| Colonne | Type | Contraintes | Rôle |
-| --- | --- | --- | --- |
-| `document_id` | `TEXT` | PK composite, FK `documents(id)` `ON DELETE CASCADE` | Document historisé |
-| `version` | `INTEGER` | PK composite | Numéro de version |
-| `title` | `TEXT` | `NOT NULL` | Titre au moment du snapshot |
-| `content` | `TEXT` | `NOT NULL` | Contenu au moment du snapshot |
-| `created_at` | `TEXT` | `NOT NULL` | Date ISO 8601 du snapshot |
-
-La clé primaire est `(document_id, version)`.
-
-### `runs`
-
-| Colonne | Type | Contraintes | Rôle |
-| --- | --- | --- | --- |
-| `id` | `TEXT` | clé primaire | UUID du résultat |
-| `document_id` | `TEXT` | `NOT NULL`, FK `documents(id)` `ON DELETE CASCADE` | Document analysé |
-| `action` | `TEXT` | `NOT NULL` | `analyze`, `correct`, `verify`, `structure`, `simplify`, `summarize`, `chat` |
-| `document_version` | `INTEGER` | `NOT NULL` | Version du document au moment de l'analyse |
-| `result` | `TEXT` | `NOT NULL` | JSON sérialisé de l'`AgentResult` |
-| `created_at` | `TEXT` | `NOT NULL` | Date ISO 8601 |
-
-`result` contient le résultat validé, plus un champ interne `userRequest` ajouté à l'insertion :
-
-```ts
-db.prepare('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?)').run(
-  run.id,
-  doc.id,
-  run.action,
-  run.document_version,
-  JSON.stringify({ ...result, userRequest: data.request }),
-  run.created_at,
-);
-```
-
-`GET /api/documents/:id/runs` retire `userRequest` du résultat et le renvoie séparément sous le nom `request`.
-
-## 4. Relations et suppression
-
-Toutes les relations utilisent `ON DELETE CASCADE` :
-
-- supprimer un utilisateur supprime ses sessions et ses documents ;
-- supprimer un document supprime ses versions et ses résultats IA.
-
-La suppression d'un document est une seule instruction `DELETE FROM documents WHERE id = ?` ; SQLite applique les cascades.
-
-## 5. Transactions
-
-Les créations et mises à jour de documents sont transactionnelles :
-
-```ts
-db.exec('BEGIN');
-try {
-  db.prepare('UPDATE documents ...').run(...);
-  snapshot(updated);
-  db.exec('COMMIT');
-} catch (error) {
-  db.exec('ROLLBACK');
-  throw error;
-}
-```
-
-- `POST /api/documents` insère le document puis le snapshot de version 1.
-- `PUT /api/documents/:id` met à jour le document puis insère le snapshot de la nouvelle version.
-- En cas d'erreur, la transaction est annulée.
-
-Les autres opérations sont des instructions uniques (insertion d'un run, suppression, lecture) et ne nécessitent pas de transaction explicite.
-
-## 6. Gestion des versions
-
-Le versionnement est **optimiste** :
-
-1. le client envoie la version qu'il a chargée ;
-2. le serveur compare avec la version en base ;
-3. si elles diffèrent, il renvoie `409` ;
-4. sinon, il incrémente la version, met à jour `documents` et crée un snapshot.
-
-À la création, la version 1 est immédiatement historisée. À chaque mise à jour, la **nouvelle** version est historisée. L'historique contient donc aussi la version courante.
-
-La restauration ne réécrit pas l'historique : l'interface envoie un `PUT` avec le titre et le contenu de l'ancienne version, en utilisant la version **courante**. Cela crée une nouvelle version et un nouveau snapshot. L'ancienne version reste consultable.
-
-### Limite de concurrence
-
-La vérification de version et l'écriture se font dans le même handler synchrone, ce qui les sérialise pratiquement dans un processus Node unique. Il n'existe toutefois pas de contrainte SQL `WHERE version = ?` atomique : plusieurs processus backend pourraient produire une écriture perdue. Le déploiement actuel est mono-processus.
-
-## 7. Historique IA
-
-- Chaque action crée un `run` lié au document et à la version analysée.
-- L'API expose les **20 derniers** résultats, triés par date décroissante.
-- L'interface affiche ces résultats dans l'onglet « Récents ».
-- Le chat utilise les **quatre derniers** échanges de la même version pour construire son contexte.
-- Les runs ne sont jamais purgés automatiquement : la table peut croître indéfiniment.
-
-## 8. Requêtes et index
-
-Index présents :
-
-- clés primaires (`users.id`, `sessions.token`, `documents.id`, `runs.id`, composite `versions(document_id, version)`) ;
-- contrainte unique (`users.email`).
-
-Index absents, susceptibles de poser problème à volume :
-
-- `documents(user_id)` pour la liste par utilisateur ;
-- `documents(user_id, updated_at)` pour le tri ;
-- `sessions(expires)` pour la purge ;
-- `runs(document_id, created_at)` pour l'historique ;
-- `runs(document_id, action, document_version)` pour le contexte de chat.
-
-Avec quelques documents, l'impact est négligeable. Il faudra les ajouter si l'usage augmente.
-
-## 9. Sauvegarde et intégrité
-
-- Le fichier SQLite est local et **non chiffré**.
-- Les fichiers `-wal` et `-shm` doivent être sauvegardés avec la base ou consolidés par un checkpoint.
-- Aucune sauvegarde automatique n'est fournie.
-- Aucune vérification d'intégrité (`PRAGMA integrity_check`) n'est planifiée.
-- La suppression d'un document est logique du point de vue applicatif, mais physique en base : aucune corbeille.
-
-## 10. Limites
-
-- `node:sqlite` est marqué **expérimental** par Node.js.
-- Accès synchrone bloquant.
-- Pas de migrations versionnées ni de rollback de schéma.
-- Pas de chiffrement applicatif.
-- Pas de pool de connexions ni de réplication.
-- Pas d'index secondaires.
-- Croissance non bornée de `runs` et des sessions expirées entre deux créations de session.
-- Plusieurs instances backend ne partageraient ni le verrou d'analyse ni les limitations en mémoire, et écriraient dans le même fichier SQLite.
-- La liste des documents renvoie le contenu complet, ce qui peut devenir coûteux.
-
-## 11. Fichiers sources
-
-- [`../backend/db.ts`](../backend/db.ts)
-- [`../backend/index.ts`](../backend/index.ts)
-- [`../shared/types.ts`](../shared/types.ts)
+Sources : [`../backend/db.ts`](../backend/db.ts), [`../backend/index.ts`](../backend/index.ts), [`../backend/migrate-sqlite.ts`](../backend/migrate-sqlite.ts).

@@ -1,14 +1,14 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { mainActions } from '../backend/shared/types.js';
 import { fixtureResult } from '../backend/fixtures.js';
+import { createTestDatabase } from '../backend/test-db.js';
 
 // Browser tests use real frontend/backend processes and an explicitly simulated AI.
 // Never touch the user's database, credentials or running development servers.
-const folder = mkdtempSync('/tmp/opencode/docagent-browser-');
+const database = await createTestDatabase();
 const provider = createServer(async (req, res) => {
   const buffers: Buffer[] = [];
   for await (const chunk of req) buffers.push(Buffer.from(chunk));
@@ -33,7 +33,7 @@ await once(provider, 'listening');
 const providerPort = (provider.address() as { port: number }).port;
 const env = {
   ...process.env, NODE_ENV: 'test', PORT: '19319',
-  DATABASE_PATH: `${folder}/browser.sqlite`,
+  DATABASE_URL: database.url,
   APP_ORIGIN: 'http://127.0.0.1:5175',
   DOCAGENT_BACKEND_URL: 'http://127.0.0.1:19319',
   GROQ_API_KEY: 'browser-fixture-not-a-real-key',
@@ -58,7 +58,7 @@ async function close() {
   }));
   provider.closeAllConnections();
   await new Promise<void>(resolve => provider.close(() => resolve()));
-  rmSync(folder, { recursive: true, force: true });
+  await database.cleanup();
 }
 process.on('SIGTERM', () => { void close(); });
 process.on('SIGINT', () => { void close(); });

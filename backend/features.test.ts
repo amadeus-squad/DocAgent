@@ -3,10 +3,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { mainActions, type AgentResult } from './shared/types.js';
 import { sample, fixtureResult, pdfFixture, wordFixture } from './fixtures.js';
+import { createTestDatabase } from './test-db.js';
 
 test('five HTTP actions through Groq SDK with a LOCAL simulated provider; TXT/PDF/DOCX imports', { timeout: 30_000 }, async () => {
   let correctionAttempts = 0;
@@ -32,11 +31,11 @@ test('five HTTP actions through Groq SDK with a LOCAL simulated provider; TXT/PD
   provider.listen(0, '127.0.0.1');
   await once(provider, 'listening');
   const providerPort = (provider.address() as { port: number }).port;
-  const folder = mkdtempSync('/tmp/opencode/docagent-features-');
+  const database = await createTestDatabase();
   const base = 'http://127.0.0.1:19318';
   const origin = 'http://localhost:5173';
   const backend = spawn(process.execPath, ['--import', 'tsx', 'index.ts'], {
-    env: { ...process.env, PORT: '19318', DATABASE_PATH: join(folder, 'features.sqlite'), APP_ORIGIN: origin, NODE_ENV: 'test', GROQ_API_KEY: 'local-test-not-a-real-key', GROQ_MODEL: 'openai/gpt-oss-120b', GROQ_BASE_URL: `http://127.0.0.1:${providerPort}` },
+    env: { ...process.env, PORT: '19318', DATABASE_URL: database.url, APP_ORIGIN: origin, NODE_ENV: 'test', GROQ_API_KEY: 'local-test-not-a-real-key', GROQ_MODEL: 'openai/gpt-oss-120b', GROQ_BASE_URL: `http://127.0.0.1:${providerPort}` },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -94,6 +93,6 @@ test('five HTTP actions through Groq SDK with a LOCAL simulated provider; TXT/PD
   } finally {
     if (backend.exitCode === null) { const exit = once(backend, 'exit'); backend.kill(); await exit; }
     await new Promise<void>((resolve, reject) => provider.close(error => error ? reject(error) : resolve()));
-    rmSync(folder, { recursive: true, force: true });
+    await database.cleanup();
   }
 });

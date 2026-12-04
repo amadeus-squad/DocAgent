@@ -349,7 +349,7 @@ Le verrou d'analyse et la limite de 6 actions/minute/utilisateur s'appliquent av
 - [`../backend/prompts.ts`](../backend/prompts.ts)
 - [`../backend/text.ts`](../backend/text.ts)
 - [`../backend/index.ts`](../backend/index.ts)
-- [`../shared/reports.ts`](../shared/reports.ts)
-- [`../shared/types.ts`](../shared/types.ts)
+- [`../backend/shared/reports.ts`](../backend/shared/reports.ts)
+- [`../backend/shared/types.ts`](../backend/shared/types.ts)
 
 Voir aussi [05-api.md](05-api.md) pour le contrat HTTP et [09-workflows.md](09-workflows.md) pour le parcours utilisateur.

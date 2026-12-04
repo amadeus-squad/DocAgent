@@ -9,7 +9,7 @@ sequenceDiagram
   participant N as Navigateur
   participant F as DocAgent.tsx
   participant E as Express
-  participant D as SQLite
+  participant D as PostgreSQL
 
   N->>F: chargement de la SPA
   F->>F: checking = true
@@ -105,7 +105,7 @@ sequenceDiagram
   participant F as DocAgent.tsx
   participant E as Express
   participant W as Worker
-  participant D as SQLite
+  participant D as PostgreSQL
 
   U->>F: choisit un fichier
   F->>F: vérifie 8 Mo
@@ -163,7 +163,7 @@ sequenceDiagram
   participant F as DocAgent.tsx
   participant E as Express
   participant G as Groq
-  participant D as SQLite
+  participant D as PostgreSQL
 
   U->>F: clique Analyser / Améliorer / Vérifier / Structurer / Synthétiser
   F->>F: save() si dirty

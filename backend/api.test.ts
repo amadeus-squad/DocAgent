@@ -1,18 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { once } from 'node:events';
+import { createTestDatabase } from './test-db.js';
 
 test('accounts, access isolation, versions, import and origin protection', { timeout: 30_000 }, async () => {
-  const folder = mkdtempSync('/tmp/opencode/docagent-test-');
+  const database = await createTestDatabase();
   const port = 19317;
   const base = `http://127.0.0.1:${port}`;
   const origin = 'http://localhost:5173';
   const server = spawn(process.execPath, ['--import', 'tsx', 'index.ts'], {
     env: {
-      ...process.env, DATABASE_PATH: join(folder, 'test.sqlite'), PORT: String(port),
+      ...process.env, DATABASE_URL: database.url, PORT: String(port),
       APP_ORIGIN: `${origin},http://127.0.0.1:5173`, GROQ_API_KEY: '', GROQ_MODEL: '', NODE_ENV: 'test',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -58,13 +57,18 @@ test('accounts, access isolation, versions, import and origin protection', { tim
     assert.equal(updated.status, 200);
     assert.equal((await updated.json() as { version: number }).version, 2);
     assert.equal((await call(`/documents/${doc.id}`, 'PUT', { title: 'Test', content: 'Conflict', version: 1 }, cookie)).status, 409);
+    const concurrent = await Promise.all([
+      call(`/documents/${doc.id}`, 'PUT', { title: 'Test A', content: 'A', version: 2 }, cookie),
+      call(`/documents/${doc.id}`, 'PUT', { title: 'Test B', content: 'B', version: 2 }, cookie),
+    ]);
+    assert.deepEqual(concurrent.map(response => response.status).sort(), [200, 409]);
     const versions = await call(`/documents/${doc.id}/versions`, 'GET', undefined, cookie);
-    assert.equal((await versions.json() as unknown[]).length, 2);
+    assert.equal((await versions.json() as unknown[]).length, 3);
     const other = await call('/auth/register', 'POST', { email: 'b@example.com', password: 'test-password-123' });
     const otherCookie = other.headers.get('set-cookie')!.split(';')[0];
     assert.equal((await call(`/documents/${doc.id}/versions`, 'GET', undefined, otherCookie)).status, 404);
     assert.equal((await call(`/documents/${doc.id}`, 'DELETE', undefined, otherCookie)).status, 404);
-    assert.equal((await call(`/documents/${doc.id}/run`, 'POST', { action: 'correct', language: 'fr', version: 2 }, cookie)).status, 503);
+    assert.equal((await call(`/documents/${doc.id}/run`, 'POST', { action: 'correct', language: 'fr', version: 3 }, cookie)).status, 503);
     const form = new FormData();
     form.append('file', new Blob(['مرحبا\nHello'], { type: 'text/plain' }), 'test.txt');
     const imported = await fetch(`${base}/api/import`, { method: 'POST', headers: { Origin: origin, Cookie: cookie }, body: form });
@@ -106,6 +110,6 @@ test('accounts, access isolation, versions, import and origin protection', { tim
       server.kill('SIGTERM');
       await exited;
     }
-    rmSync(folder, { recursive: true, force: true });
+    await database.cleanup();
   }
 });

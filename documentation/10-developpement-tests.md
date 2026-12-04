@@ -4,22 +4,24 @@
 
 | Outil | Version / condition | Remarque |
 | --- | --- | --- |
-| Node.js | `>=22.13` | `node:sqlite` est utilisé sans dépendance native |
+| Node.js | `>=22.13` | Runtime du backend et des outils |
 | npm | fourni avec Node | Workspaces npm |
+| Docker + Compose | instance PostgreSQL 17 locale | Application et bases de tests isolées |
 | Chrome | canal `chrome` | Uniquement pour les tests Playwright |
 | Groq | clé et modèle | Uniquement pour les actions IA et `test:groq` |
 
-Aucun serveur SQLite séparé, aucun Docker et aucun service externe ne sont nécessaires pour développer ou tester localement.
+PostgreSQL doit être disponible pour démarrer le backend et exécuter les tests HTTP/navigateur ; Docker Compose fournit l'instance locale.
 
 ## 2. Installation
 
 Depuis la racine :
 
 ```bash
-npm install
+npm ci
+docker compose -f backend/compose.yaml up -d --wait
 ```
 
-Le dépôt utilise les workspaces `frontend` et `backend`. Le fichier `package-lock.json` verrouille l'ensemble.
+Le dépôt utilise les workspaces `frontend` et `backend`. Le fichier `package-lock.json` verrouille l'ensemble ; chaque application a également son propre lockfile pour les déploiements indépendants.
 
 > Si `npm run dev` ou le build signale que `@fontsource/inter` ou `@fontsource/ibm-plex-sans-arabic` est introuvable, exécuter `npm install` à la racine : ces paquets sont déclarés dans `frontend/package.json` et verrouillés, mais peuvent manquer dans un `node_modules` antérieur à leur ajout.
 
@@ -38,7 +40,7 @@ GROQ_API_KEY=votre_cle
 GROQ_MODEL=identifiant_exact_du_modele
 PORT=3001
 APP_ORIGIN=http://localhost:5173,http://127.0.0.1:5173
-DATABASE_PATH=./data/docagent.sqlite
+DATABASE_URL=postgresql://docagent:docagent_dev_only@127.0.0.1:55432/docagent
 NODE_ENV=development
 ```
 
@@ -48,9 +50,10 @@ NODE_ENV=development
 | --- | --- | --- | --- |
 | `GROQ_API_KEY` | vide | Clé Groq | Jamais commitée ni exposée au navigateur |
 | `GROQ_MODEL` | vide | Identifiant exact du modèle | Doit supporter le mode JSON |
-| `PORT` | `3001` | Port HTTP du backend | Vite lit ce port pour son proxy |
+| `PORT` | `3001` | Port HTTP du backend | Fourni par Render en production |
 | `APP_ORIGIN` | `http://localhost:5173,http://127.0.0.1:5173` | Origines autorisées pour les écritures | Correspondance exacte, séparateur virgule |
-| `DATABASE_PATH` | `./data/docagent.sqlite` | Fichier SQLite | Résolu depuis `backend/` |
+| `DATABASE_URL` | aucun (obligatoire) | Chaîne de connexion PostgreSQL | URL locale dans `.env.example`, URL interne de la base Render en production ; ne pas exposer |
+| `TEST_DATABASE_URL` | base Docker locale | Base administratrice de tests | Crée des bases distinctes ; ne jamais utiliser une URL de production |
 | `NODE_ENV` | `development` | Mode d'exécution | `production` active le cookie `Secure` |
 | `GROQ_BASE_URL` | non défini | Base URL lue par le SDK Groq | Non listé dans `.env.example` ; réservé aux tests locaux |
 
@@ -59,7 +62,7 @@ NODE_ENV=development
 - `APP_ORIGIN` ne doit pas contenir de slash final, de chemin ni de `*`.
 - En production, `APP_ORIGIN` doit contenir l'origine publique réelle.
 - `NODE_ENV=production` sans HTTPS empêche le navigateur d'envoyer le cookie `Secure`.
-- `PORT` est lu par Vite pour proxyfier `/api`; il n'est pas injecté dans le bundle.
+- Le proxy Vite utilise `DOCAGENT_BACKEND_URL` depuis `frontend/.env` (défaut `http://127.0.0.1:3001`) ; cette variable n'est pas injectée dans le bundle.
 - `GROQ_BASE_URL` est une variable du SDK, pas une variable DocAgent. Les tests E2E l'utilisent pour pointer vers un faux fournisseur local ; `test:groq` refuse une valeur différente de `https://api.groq.com`.
 
 ## 4. Développement
@@ -105,18 +108,9 @@ Tout fonctionne sauf les actions IA :
 
 ## 5. Base de données locale
 
-- Fichier par défaut : `backend/data/docagent.sqlite`.
-- Créé automatiquement au démarrage.
-- `data/` est ignoré par Git.
-- Réinitialisation **destructive**, serveur arrêté :
+`docker compose -f backend/compose.yaml up -d --wait` expose PostgreSQL sur `127.0.0.1:55432`. Le backend initialise ses tables au démarrage ; il refuse de démarrer si `DATABASE_URL` manque ou si la base est inaccessible. Pour arrêter le conteneur sans effacer les données : `docker compose -f backend/compose.yaml down` (ne pas ajouter `-v`). Les tests créent leurs propres bases et ne modifient pas la base applicative `docagent`.
 
-```bash
-rm -f backend/data/docagent.sqlite backend/data/docagent.sqlite-wal backend/data/docagent.sqlite-shm
-```
-
-Le prochain démarrage recrée le schéma. Cette opération supprime comptes, documents, versions et runs.
-
-`node:sqlite` affiche un `ExperimentalWarning` au démarrage. C'est attendu avec les versions de Node ciblées.
+L'ancien fichier `backend/data/docagent.sqlite` reste inchangé. Pour transférer ses données vers une base PostgreSQL **vide**, voir [04-base-de-donnees.md](04-base-de-donnees.md). Ne pas effacer le fichier source avant d'avoir vérifié l'import.
 
 ## 6. Vérifications rapides
 
@@ -177,7 +171,7 @@ Sans `Origin`, la réponse est `403`. Sans cookie, les routes documentaires renv
 
 ```mermaid
 flowchart TB
-  A[Tests déterministes<br/>npm test] --> B[Backend: 33 tests]
+  A[Tests déterministes<br/>npm test] --> B[Backend: 34 tests]
   A --> C[Frontend: 7 tests]
   D[Tests navigateur<br/>npm run test:e2e] --> E[10 scénarios Playwright]
   E --> F[Frontend + backend réels]
@@ -188,8 +182,8 @@ flowchart TB
 
 | Niveau | Commande | Dépendances | Ce que cela prouve |
 | --- | --- | --- | --- |
-| Unitaire et intégration | `npm test` | Node uniquement | Contrats, parseurs, API, versions, sécurité de base |
-| Navigateur | `npm run test:e2e` | Chrome + services locaux | Parcours utilisateur complet avec IA simulée |
+| Unitaire et intégration | `npm test` | Node + PostgreSQL local | Contrats, parseurs, API, versions, sécurité de base |
+| Navigateur | `npm run test:e2e` | Chrome + PostgreSQL local | Parcours utilisateur complet avec IA simulée |
 | Réseau réel | `npm run test:groq` | Clé Groq + quota | Comportement d'un vrai modèle, sans garantie sémantique |
 
 ## 8. Tests déterministes
@@ -218,8 +212,9 @@ Exécute **backend puis frontend** :
 | `import.test.ts` | Tous les formats annoncés, tableaux, ancien PPT, refus, worker isolé |
 | `export.test.ts` | Tous les formats, tables reconstruites, format non supporté |
 | `features.test.ts` | Cinq actions HTTP via le SDK Groq et un fournisseur **local simulé**, imports TXT/PDF/DOCX |
+| `migrate-sqlite.test.ts` | Import SQLite en lecture seule, refus d'une seconde importation |
 
-Les tests d'API démarrent un vrai processus backend avec `DATABASE_PATH` temporaire et `GROQ_API_KEY` vide. Les tests d'import/export utilisent de vrais fichiers de test et les parseurs réels.
+Les tests d'API démarrent un vrai processus backend avec une base PostgreSQL temporaire distincte (via `backend/test-db.ts`) et `GROQ_API_KEY` vide. Les tests d'import/export utilisent de vrais fichiers de test et les parseurs réels.
 
 ### Frontend
 
@@ -234,7 +229,7 @@ Les tests d'API démarrent un vrai processus backend avec `DATABASE_PATH` tempor
 
 ```text
 # backend
-33 tests passés
+34 tests passés
 
 # frontend
 7 tests passés
@@ -260,12 +255,12 @@ npm run test:e2e
 
 Le script E2E :
 
-- crée une base SQLite temporaire dans `/tmp/opencode/docagent-browser-*` ;
+- crée une base PostgreSQL temporaire sur l'instance configurée pour les tests ;
 - lance un backend sur `19319` ;
 - lance un frontend sur `5175` ;
 - lance un second frontend sur `5176` avec un backend fermé ;
 - démarre un faux fournisseur Groq local ;
-- supprime le dossier temporaire à la fin.
+- supprime la base temporaire à la fin.
 
 Il ne touche ni à `backend/.env`, ni à la base de développement, ni au quota Groq.
 
@@ -286,7 +281,7 @@ Il ne touche ni à `backend/.env`, ni à la base de développement, ni au quota 
 
 - Chrome installé et accessible via le canal `chrome` ;
 - dépendances frontend installées, notamment `@fontsource` ;
-- ports `5175`, `5176` et `19319` libres.
+- ports `5175`, `5176`, `19319` et `55432` libres (ou `TEST_DATABASE_URL` vers une autre instance).
 
 En cas d'échec de démarrage, consulter `test-results/` et `playwright-report/`. Ces dossiers sont ignorés par Git.
 
@@ -346,10 +341,8 @@ Le backend n'est **pas compilé en JavaScript** : `npm start` utilise `tsx index
 npm start
 ```
 
-- démarre Express sur `127.0.0.1:${PORT}` ;
-- sert `frontend/dist/` s'il existe ;
-- renvoie `index.html` pour les routes SPA ;
-- sinon, seules les routes `/api` sont disponibles.
+- initialise PostgreSQL, puis démarre Express sur `127.0.0.1:${PORT}` en local (ou `0.0.0.0` en production) ;
+- expose uniquement les routes `/api`, sans servir les fichiers du frontend.
 
 En production :
 
@@ -357,7 +350,7 @@ En production :
 NODE_ENV=production npm start
 ```
 
-Avec un reverse proxy TLS qui transmet `/api` et les fichiers statiques. `NODE_ENV=production` active le cookie `Secure` ; l'accès doit donc être en HTTPS.
+Sur Render, définir `DATABASE_URL` (URL **interne** PostgreSQL), `APP_ORIGIN` (origine HTTPS Vercel), `NODE_ENV=production` et les secrets Groq. Vercel publie le frontend et réécrit `/api` vers l'URL **publique HTTPS** du service Render. `NODE_ENV=production` active le cookie `Secure`.
 
 ### Absence de scripts
 
@@ -390,19 +383,16 @@ Il n'y a pas de script `lint`, `format` ou `typecheck` dédié. Utiliser les com
 
 | Vérification | Résultat | Date |
 | --- | --- | --- |
-| `npm test` | 33 tests backend + 7 tests frontend réussis | 4 décembre 2026 |
-| `tsc --noEmit` backend | réussi | 4 décembre 2026 |
-| `tsc --noEmit` frontend | réussi | 4 décembre 2026 |
-| `npm run test:e2e` | non exécuté jusqu'au bout dans l'environnement de rédaction | 4 décembre 2026 |
-| `npm run test:groq` | non relancé (quota réel, écriture dans `docs/`) | 4 décembre 2026 |
-| `npm run build` | non relancé pour éviter des artefacts | 4 décembre 2026 |
+| `npm test` | 34 tests backend + 7 tests frontend réussis avec PostgreSQL local | 4 décembre 2026 |
+| `npm run build` | vérification TypeScript et build Vite réussis | 4 décembre 2026 |
+| `npm run test:e2e` | 10 scénarios réussis avec PostgreSQL local et fournisseur Groq simulé | 4 décembre 2026 |
+| `npm run test:groq` | non relancé : clé et quota réel nécessaires | 4 décembre 2026 |
+| Render/Vercel | non déployés ni testés, URL et services de l'utilisateur requis | 4 décembre 2026 |
 
 ### Limites de cette vérification
 
-- Les tests E2E n'ont pas pu démarrer : Chrome de canal `chrome` absent et `node_modules` local incomplet pour les paquets `@fontsource` ajoutés. Un `npm install` à la racine et l'installation de Chrome sont nécessaires.
-- Le rapport existant [`../docs/VERIFICATION_SITE.md`](../docs/VERIFICATION_SITE.md) indique **10 scénarios réussis** et un **build réussi** le 3 décembre 2026.
-- Le rapport existant [`../docs/GROQ_TESTS.md`](../docs/GROQ_TESTS.md) indique **11 tests Groq réels réussis**.
-- Ces rapports sont antérieurs à la rédaction et n'ont pas été réexécutés ici.
+- La base Render réelle et le routage HTTPS Vercel → Render ne peuvent être vérifiés sans les services et URL de l'utilisateur.
+- Les tests navigateur utilisent un fournisseur Groq simulé ; les réponses réelles du fournisseur n'ont pas été retestées pendant la migration.
 
 ## 14. Dépannage
 
@@ -410,17 +400,18 @@ Il n'y a pas de script `lint`, `format` ou `typecheck` dédié. Utiliser les com
 | --- | --- | --- |
 | `EADDRINUSE` sur 3001 | Backend déjà lancé | Arrêter l'instance ou changer `PORT` |
 | Vite refuse de démarrer | Port 5173 occupé (`strictPort`) | Libérer le port |
-| `BACKEND_UNREACHABLE` | Backend arrêté ou mauvais port | Lancer `npm run dev`, vérifier `PORT` |
+| `BACKEND_UNREACHABLE` | Backend arrêté ou mauvaise cible | Lancer `npm run dev`, vérifier `DOCAGENT_BACKEND_URL` |
+| Backend ne démarre pas | `DATABASE_URL` absente ou PostgreSQL inaccessible | Démarrer Compose et vérifier la connexion configurée |
 | `403 Origine non autorisée` | `Origin` absent ou différent | Ajouter l'origine exacte à `APP_ORIGIN`, redémarrer |
 | Cookie non conservé | `NODE_ENV=production` sans HTTPS | Utiliser HTTPS ou développement |
 | `503 GROQ_CONFIG` | Clé ou modèle vide | Compléter `backend/.env` |
 | `502` IA | Modèle incompatible JSON, réponse invalide | Vérifier `GROQ_MODEL` et réessayer |
 | `429` IA | Quota Groq ou limite 6/min | Attendre |
 | `429 IMPORT_BUSY` | Deux imports déjà en cours | Réessayer |
-| `ExperimentalWarning` SQLite | `node:sqlite` expérimental | Ignorer |
+| `ExperimentalWarning` pendant la migration | `node:sqlite` lit uniquement l'ancien fichier | Avertissement attendu pour cet outil |
 | `@fontsource` introuvable | `node_modules` obsolète | `npm install` |
 | E2E ne trouve pas Chrome | Canal `chrome` absent | Installer Chrome ou adapter la configuration |
-| Base verrouillée | Deux processus backend sur le même fichier | Arrêter l'ancien processus |
+| Base de tests inaccessible | PostgreSQL local arrêté ou `TEST_DATABASE_URL` incorrecte | Démarrer Compose ou vérifier l'instance de test |
 
 ## 15. Fichiers sources
 

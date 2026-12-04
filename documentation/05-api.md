@@ -432,5 +432,5 @@ POST /api/export               → 200 fichier
 
 - [`../backend/index.ts`](../backend/index.ts)
 - [`../backend/import-errors.ts`](../backend/import-errors.ts)
-- [`../shared/formats.ts`](../shared/formats.ts)
+- [`../backend/shared/formats.ts`](../backend/shared/formats.ts)
 - [`../frontend/src/api.ts`](../frontend/src/api.ts)
